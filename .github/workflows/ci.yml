@@ -41,6 +41,7 @@ name: CI
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -122,6 +123,8 @@ jobs:
   android:
     name: Android assembleDebug
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -194,3 +197,17 @@ jobs:
           path: android/app/build/outputs/apk/debug/*.apk
           retention-days: 14
           if-no-files-found: error
+
+      # Manual dispatch only: publish the standalone APK as a
+      # temporary prerelease asset so it can be fetched for the
+      # Appetize upload, then deleted. Debug-signed demo only.
+      - name: Publish temporary demo APK prerelease
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/debug/*.apk bloodbridge-demo.apk
+          gh release create demo-apk-temp bloodbridge-demo.apk \
+            --repo "$GITHUB_REPOSITORY" --prerelease \
+            --title "BloodBridge demo APK (temporary)" \
+            --notes "Debug-signed standalone demo APK for Appetize upload. Temporary; deleted after use."
