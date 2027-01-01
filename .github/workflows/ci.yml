@@ -149,6 +149,10 @@ jobs:
       # android/build.gradle (compileSdk 37, buildTools 37.0.0,
       # ndkVersion 28.2.13676358). Do not rely on whatever SDK the
       # pinned ubuntu-24.04 image happens to preinstall.
+      # Platform package name: API 37 is minor-versioned in the SDK
+      # repository — the package is "platforms;android-37.0"; plain
+      # "platforms;android-37" does not exist (first CI run failed
+      # on exactly that, 2027-01-02).
       - name: Set up Android SDK command-line tools
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
@@ -157,7 +161,7 @@ jobs:
       - name: Install Android SDK packages for compileSdk 37
         run: >-
           sdkmanager
-          "platforms;android-37"
+          "platforms;android-37.0"
           "build-tools;37.0.0"
           "ndk;28.2.13676358"
 
