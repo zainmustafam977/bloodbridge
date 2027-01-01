@@ -35,6 +35,9 @@ local.properties
 !debug.keystore
 .kotlin/
 
+# local debug logs (scripts/watch-logs.ps1)
+logs/
+
 # node.js
 #
 node_modules/

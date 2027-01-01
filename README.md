@@ -119,6 +119,32 @@ cd bloodbridge-app\android
 # APK: android\app\build\outputs\apk\debug\app-debug.apk
 ```
 
+## Realtime logs and debugging (Windows)
+
+Three live sources together give the complete picture:
+
+1. **Metro terminal** (`npm start`) — JS bundling errors, `console.log/warn/error`
+   output and Fast Refresh messages. Keys: `r` reload, `d` Dev Menu,
+   `j` open React Native DevTools (console, sources, breakpoints, network).
+2. **Device logcat** — native crashes and JS logs from the emulator. Use the
+   bundled watcher (streams live and saves a timestamped file under `logs\`):
+
+   ```powershell
+   cd D:\Projects\bloodbridge-app
+   powershell -ExecutionPolicy Bypass -File .\scripts\watch-logs.ps1        # filtered: RN JS + native + crashes
+   powershell -ExecutionPolicy Bypass -File .\scripts\watch-logs.ps1 -All   # complete unfiltered logcat
+   ```
+
+   Equivalent manual command:
+   `adb logcat -v threadtime ReactNativeJS:V ReactNative:V AndroidRuntime:E System.err:W *:S`
+   (clear the old buffer first with `adb logcat -c`).
+3. **Android Studio Logcat** — View > Tool Windows > Logcat, filter by the
+   `com.bloodbridge` process for a searchable, colour-coded view.
+
+Build-time warnings (Gradle deprecations etc.) appear in the
+`npm run android` terminal; for every warning in full, run
+`cd android; .\gradlew.bat assembleDebug --warning-mode all`.
+
 ## Verification in the build environment
 
 The build VM has Node 24 / npm 10 but **no Java or Android SDK**, so an
