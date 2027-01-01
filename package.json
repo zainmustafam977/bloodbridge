@@ -47,5 +47,9 @@
     "node": ">= 22.11.0"
   },
   "packageManager": "npm@10.9.4",
-  "description": "BloodBridge \u2014 Smart Emergency Blood Matching (semester MVP, seeded demo data)"
+  "description": "BloodBridge \u2014 Smart Emergency Blood Matching (semester MVP, seeded demo data)",
+  "overrides": {
+    "css-select": "^7.0.0",
+    "domutils": "^4.2.0"
+  }
 }

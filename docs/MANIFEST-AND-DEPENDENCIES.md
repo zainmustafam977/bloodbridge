@@ -161,3 +161,51 @@ install script: record the package + why here, then rebuild only
 that package explicitly
 (`npm rebuild <package> --ignore-scripts=false`). Never delete or
 globally flip the `.npmrc` gate to make an install "just work".
+
+## First real CI audit result + resolution (2027-01-02)
+
+The first CI run (PR #1, branch `feat/full-tree-ci-appetize`) produced
+the first real `npm audit` result, exactly as RD-015 predicted. The
+blocking gate `npm audit --audit-level=high` **failed**: 4
+vulnerabilities (2 moderate, 2 high), all in one transitive chain —
+`react-native-svg@15.16.2 > css-select@5.2.2 > domutils@3.2.2` —
+with 6 high GHSA advisories against `domutils <=4.0.2`. npm's
+suggested fix was a breaking downgrade to `react-native-svg@10`,
+rejected: 15.16.2 is already the latest release, and downgrading a
+runtime dependency five majors to satisfy a transitive advisory is
+worse than the advisory.
+
+Resolution (reviewed lockfile update, per policy — no
+`npm audit fix --force`): `package.json` now carries
+
+```json
+"overrides": { "css-select": "^7.0.0", "domutils": "^4.2.0" }
+```
+
+Lockfile proof (`npm ls`): `react-native-svg@15.16.2 >
+css-select@7.0.0 overridden > domutils@4.2.0 overridden` — outside
+the vulnerable `<=4.0.2` range. Reachability: this app imports only
+`Svg`, `Circle`, `Path` from `react-native-svg`
+(`src/components/ui.tsx`); `css-select` is used only by the
+library's `SvgCss`/`inlineStyles` module, which is not in the main
+entry and not imported here. Both overridden packages are ESM-only
+at these majors, which is another reason the unused-module fact
+matters; if `SvgCss` is ever adopted, re-verify Metro bundling of
+that path first. Post-override verification 2027-01-02: tests
+348/348 (34 suites), typecheck clean, lint clean, production Android
+bundle 3,060,103 B (unchanged size, within the 3,355,443 B P-1
+ceiling).
+
+Moderate vulnerabilities (2, per RD-015 record-here policy): they
+were reported in the same first-CI audit run; the excerpt available
+locally does not name them separately from the domutils chain
+above. They are not auto-blocking. Status: recorded, presumed
+covered by the same override if chain-related, to be confirmed by
+name from the next CI full-report step output and updated here with
+reachability + fix/accept rationale. Until that confirmation, do
+not describe the tree as audited clean.
+
+Local limit unchanged: `npm audit` in this workspace still returns
+`403 policy_denied`, so the override is proven by lockfile versions
++ `npm ls`, not by a local audit pass. The confirming proof is the
+next CI gate run.
