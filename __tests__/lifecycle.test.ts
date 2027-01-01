@@ -1,10 +1,12 @@
 import {
+  actionablePendingResponses,
   canRevealContact,
   countUnits,
   deriveRequestStatus,
   isExpired,
   validateRequestInput,
   validateAuthInput,
+  validateDonorPhone,
 } from '../src/domain/lifecycle';
 import type { BloodRequest, RequestResponse } from '../src/domain/types';
 
@@ -41,14 +43,59 @@ function response(partial: Partial<RequestResponse> = {}): RequestResponse {
 
 describe('contact reveal privacy', () => {
   it('phone stays hidden while pending or declined', () => {
-    expect(canRevealContact(response({ status: 'pending' }))).toBe(false);
-    expect(canRevealContact(response({ status: 'declined' }))).toBe(false);
-    expect(canRevealContact(undefined)).toBe(false);
+    expect(canRevealContact(response({ status: 'pending' }), request())).toBe(
+      false,
+    );
+    expect(
+      canRevealContact(response({ status: 'declined' }), request()),
+    ).toBe(false);
+    expect(canRevealContact(undefined, request())).toBe(false);
+    expect(canRevealContact(response({ status: 'closed' }), request())).toBe(
+      false,
+    );
   });
-  it('phone is revealed after accept, arrival and donation', () => {
-    expect(canRevealContact(response({ status: 'accepted' }))).toBe(true);
-    expect(canRevealContact(response({ status: 'arrived' }))).toBe(true);
-    expect(canRevealContact(response({ status: 'donated' }))).toBe(true);
+  it('phone is revealed after accept, arrival and donation while open', () => {
+    expect(
+      canRevealContact(
+        response({ status: 'accepted' }),
+        request({ status: 'accepted' }),
+      ),
+    ).toBe(true);
+    expect(
+      canRevealContact(
+        response({ status: 'arrived' }),
+        request({ status: 'accepted' }),
+      ),
+    ).toBe(true);
+    expect(
+      canRevealContact(
+        response({ status: 'donated' }),
+        request({ status: 'accepted', unitsNeeded: 2 }),
+      ),
+    ).toBe(true);
+  });
+  it('BB-004: phone is hidden again once the request closes', () => {
+    expect(
+      canRevealContact(
+        response({ status: 'accepted' }),
+        request({ status: 'cancelled' }),
+      ),
+    ).toBe(false);
+    expect(
+      canRevealContact(
+        response({ status: 'arrived' }),
+        request({ status: 'expired' }),
+      ),
+    ).toBe(false);
+    expect(
+      canRevealContact(
+        response({ status: 'donated' }),
+        request({ status: 'fulfilled' }),
+      ),
+    ).toBe(false);
+    expect(canRevealContact(response({ status: 'accepted' }), undefined)).toBe(
+      false,
+    );
   });
 });
 
@@ -136,5 +183,62 @@ describe('input validation', () => {
     expect(
       validateAuthInput({ email: 'a@b.com', password: 'secret1' }),
     ).toEqual({});
+  });
+});
+
+
+describe('BB-003 incoming requests are only actionable while open', () => {
+  it('keeps pendings of searching/accepted, drops closed/terminal/missing', () => {
+    const requests = [
+      request({ id: 'open1', status: 'searching' }),
+      request({ id: 'open2', status: 'accepted' }),
+      request({ id: 'c1', status: 'cancelled' }),
+      request({ id: 'e1', status: 'expired' }),
+      request({ id: 'f1', status: 'fulfilled' }),
+    ];
+    const responses = [
+      response({ id: 'a', requestId: 'open1', status: 'pending' }),
+      response({ id: 'b', requestId: 'open2', status: 'pending' }),
+      response({ id: 'c', requestId: 'c1', status: 'pending' }),
+      response({ id: 'd', requestId: 'e1', status: 'pending' }),
+      response({ id: 'e', requestId: 'f1', status: 'pending' }),
+      response({ id: 'f', requestId: 'missing', status: 'pending' }),
+      response({ id: 'g', requestId: 'open1', status: 'accepted' }),
+      response({ id: 'h', requestId: 'open1', status: 'closed' }),
+    ];
+    expect(
+      actionablePendingResponses(responses, requests).map(r => r.id),
+    ).toEqual(['a', 'b']);
+  });
+});
+
+
+describe('BB-006 donor phone is required and validated', () => {
+  const base = { email: 'a@b.com', password: 'secret1', name: 'Test' };
+  it('donor/both sign-up requires a valid mobile', () => {
+    expect(validateAuthInput({ ...base, role: 'donor', phone: '' }).phone).toBeTruthy();
+    expect(validateAuthInput({ ...base, role: 'both' }).phone).toBeTruthy();
+    expect(
+      validateAuthInput({ ...base, role: 'both', phone: '12345' }).phone,
+    ).toBeTruthy();
+    expect(
+      validateAuthInput({ ...base, role: 'donor', phone: '0300-1234567' }),
+    ).toEqual({});
+    expect(
+      validateAuthInput({ ...base, role: 'both', phone: '03001234567' }),
+    ).toEqual({});
+  });
+  it('requester phone is optional but validated when given', () => {
+    expect(validateAuthInput({ ...base, role: 'requester', phone: '' })).toEqual({});
+    expect(
+      validateAuthInput({ ...base, role: 'requester', phone: 'abc' }).phone,
+    ).toBeTruthy();
+  });
+  it('shared validator for Settings', () => {
+    expect(validateDonorPhone('', 'both')).toBeTruthy();
+    expect(validateDonorPhone('0300-123', 'donor')).toBeTruthy();
+    expect(validateDonorPhone('0300-1234567', 'both')).toBeUndefined();
+    expect(validateDonorPhone('', 'requester')).toBeUndefined();
+    expect(validateDonorPhone('nope', 'requester')).toBeTruthy();
   });
 });

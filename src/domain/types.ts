@@ -24,7 +24,14 @@ export type ResponseStatus =
   | 'accepted'
   | 'declined'
   | 'arrived'
-  | 'donated';
+  | 'donated'
+  /**
+   * Closed by the system when its request reached a terminal state
+   * (fulfilled/cancelled/expired) while the row was still open —
+   * pending, accepted, or arrived (RB-026). Donated/declined rows are
+   * final history and are never rewritten to closed.
+   */
+  | 'closed';
 
 export interface User {
   id: string;
