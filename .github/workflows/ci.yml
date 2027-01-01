@@ -206,6 +206,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          cd android
+          ./gradlew assembleDebug -PbloodbridgeStandaloneDebug=true \
+            -PreactNativeArchitectures=x86_64
+          cd ..
           cp android/app/build/outputs/apk/debug/*.apk bloodbridge-demo.apk
           gh release create demo-apk-temp bloodbridge-demo.apk \
             --repo "$GITHUB_REPOSITORY" --prerelease \
