@@ -6,7 +6,7 @@
     "android": "react-native run-android",
     "ios": "react-native run-ios",
     "ios:clear-prebuild-caches": "rm -rf $HOME/Library/Caches/ReactNative",
-    "lint": "eslint .",
+    "lint": "eslint . --max-warnings 0",
     "start": "react-native start",
     "test": "jest",
     "typecheck": "tsc --noEmit",
@@ -46,5 +46,10 @@
   "engines": {
     "node": ">= 22.11.0"
   },
-  "description": "BloodBridge \u2014 Smart Emergency Blood Matching (semester MVP, seeded demo data)"
+  "packageManager": "npm@10.9.4",
+  "description": "BloodBridge \u2014 Smart Emergency Blood Matching (semester MVP, seeded demo data)",
+  "overrides": {
+    "css-select": "^7.0.0",
+    "domutils": "^4.2.0"
+  }
 }

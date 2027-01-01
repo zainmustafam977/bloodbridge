@@ -1,22 +1,44 @@
-import React from 'react';
-import {
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Switch,
-  Text,
-  View,
-} from 'react-native';
+import React, { useCallback } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, radius, spacing, type } from '../theme';
-import { BrandMark, Icon, PrimaryButton, SectionTitle } from '../components/ui';
+import { fontSize, radius, spacing, type, type Palette } from '../theme';
+import { useThemeColors, useThemedStyles } from '../useThemeColors';
+import { useLayout } from '../components/layout';
+import {
+  BrandMark,
+  Icon,
+  PrimaryButton,
+  SectionTitle,
+  SwitchRow,
+} from '../components/ui';
 import { RequestCard } from '../components/cards';
-import { useApp } from '../state/AppContext';
+import { useAppActions, useAppSelector } from '../state/AppContext';
 import { isEligible } from '../domain/matching';
+import { countUnits } from '../domain/lifecycle';
 
-export function HomeScreen({ navigation }: { navigation: any }) {
+import type { TabScreenProps } from '../navigation/types';
+
+export function HomeScreen({ navigation }: TabScreenProps<'Home'>) {
+  const colors = useThemeColors();
+  const styles = useThemedStyles(makeStyles);
+  const layout = useLayout();
   const insets = useSafeAreaInsets();
-  const { state, setAvailability } = useApp();
+  // RC-011: narrow slice subscriptions (rerender only on slice change).
+  const userSlice = useAppSelector(s => s.state.user);
+  const donorsSlice = useAppSelector(s => s.state.donors);
+  const settingsSlice = useAppSelector(s => s.state.settings);
+  const notificationsSlice = useAppSelector(s => s.state.notifications);
+  const requestsSlice = useAppSelector(s => s.state.requests);
+  const responsesSlice = useAppSelector(s => s.state.responses);
+  const state = {
+    user: userSlice,
+    donors: donorsSlice,
+    settings: settingsSlice,
+    notifications: notificationsSlice,
+    requests: requestsSlice,
+    responses: responsesSlice,
+  };
+  const { setAvailability } = useAppActions();
   const user = state.user;
   const now = new Date();
 
@@ -37,31 +59,54 @@ export function HomeScreen({ navigation }: { navigation: any }) {
   ).length;
   const unread = state.notifications.filter(n => !n.read).length;
   const availableNow = user?.availability === 'now';
+  const openRequest = useCallback(
+    (requestId: string) => navigation.navigate('RequestDetails', { requestId }),
+    [navigation],
+  );
+  const cardFor = (req: (typeof state.requests)[number]) => {
+    const units = countUnits(
+      state.responses.filter(r => r.requestId === req.id),
+    );
+    return (
+      <RequestCard
+        key={req.id}
+        request={req}
+        fulfilled={units.fulfilled}
+        accepted={units.accepted}
+        onPressRequest={openRequest}
+      />
+    );
+  };
 
   return (
     <ScrollView
-      style={{ backgroundColor: colors.paper }}
-      contentContainerStyle={{ paddingBottom: 36 }}
+      style={layout.paper}
+      contentContainerStyle={styles.scrollContent}
     >
       <View style={[styles.masthead, { paddingTop: insets.top + 18 }]}>
         <View style={styles.mastheadTop}>
           <BrandMark size={48} />
-          <View style={{ flex: 1 }}>
+          <View style={layout.flex1}>
             <Text style={styles.mastheadEyebrow}>BloodBridge</Text>
-            <Text style={styles.mastheadTitle}>
+            <Text accessibilityRole="header" style={styles.mastheadTitle}>
               Assalam-o-Alaikum, {user?.name.split(' ')[0] ?? 'there'}
             </Text>
           </View>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Notifications, ${unread} unread`}
-            onPress={() => navigation.getParent()?.navigate('Notifications')}
-            style={styles.bellButton}
+            onPress={() => navigation.navigate('Notifications')}
+            style={({ pressed }) => [
+              styles.bellButton,
+              pressed && styles.bellPressed,
+            ]}
           >
             <Icon name="bell" size={25} color={colors.white} />
             {unread > 0 ? (
               <View style={styles.bellBadge}>
-                <Text style={styles.bellBadgeText}>{unread}</Text>
+                <Text style={styles.bellBadgeText}>
+                  {unread > 99 ? '99+' : unread}
+                </Text>
               </View>
             ) : null}
           </Pressable>
@@ -73,13 +118,13 @@ export function HomeScreen({ navigation }: { navigation: any }) {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="I need blood. Create an emergency request"
-          onPress={() => navigation.getParent()?.navigate('CreateRequest')}
+          onPress={() => navigation.navigate('CreateRequest')}
           style={({ pressed }) => [
             styles.emergencyCta,
             pressed && { opacity: 0.88 },
           ]}
         >
-          <Icon name="plus" size={26} color={colors.primary} />
+          <Icon name="plus" size={26} color={colors.primaryText} />
           <View>
             <Text style={styles.emergencyCtaTitle}>I need blood</Text>
             <Text style={styles.emergencyCtaSub}>
@@ -89,7 +134,7 @@ export function HomeScreen({ navigation }: { navigation: any }) {
         </Pressable>
       </View>
 
-      <View style={{ paddingHorizontal: spacing.lg }}>
+      <View style={layout.paddingHorizontalLg}>
         <View style={styles.kpiStrip}>
           <View style={styles.kpi}>
             <Text style={styles.kpiValue}>{eligibleDonors}</Text>
@@ -108,22 +153,19 @@ export function HomeScreen({ navigation }: { navigation: any }) {
         </View>
 
         <View style={styles.availabilityCard}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.availabilityTitle}>
-              I am available to donate
-            </Text>
-            <Text style={styles.availabilityBody}>
-              {availableNow
-                ? 'You can receive matching emergency requests now.'
-                : 'Turn this on when you are willing to be contacted.'}
-            </Text>
-          </View>
-          <Switch
-            accessibilityLabel="Available to donate now"
-            value={availableNow}
+          <SwitchRow
+            label="Available to donate now"
+            title="I am available to donate"
+            body={
+              user?.role === 'requester'
+                ? 'You joined as a requester only. Switch your role to donor in Settings to enter the donor pool.'
+                : availableNow
+                ? 'You are in the donor pool and can receive matching emergency requests now.'
+                : 'Turn this on to enter the donor pool and be contacted.'
+            }
+            disabled={user?.role === 'requester'}
+            value={availableNow && user?.role !== 'requester'}
             onValueChange={v => setAvailability(v ? 'now' : 'unavailable')}
-            trackColor={{ false: colors.border, true: colors.success }}
-            thumbColor={colors.white}
           />
         </View>
 
@@ -133,46 +175,22 @@ export function HomeScreen({ navigation }: { navigation: any }) {
             No active request yet. Tap “I need blood” to start the demo flow.
           </Text>
         ) : (
-          myActive.map(req => (
-            <RequestCard
-              key={req.id}
-              request={req}
-              responses={state.responses.filter(r => r.requestId === req.id)}
-              onPress={() =>
-                navigation
-                  .getParent()
-                  ?.navigate('RequestDetails', { requestId: req.id })
-              }
-            />
-          ))
+          myActive.map(cardFor)
         )}
 
         <SectionTitle>Urgent nearby needs (demo)</SectionTitle>
-        {urgentNearby.map(req => (
-          <RequestCard
-            key={req.id}
-            request={req}
-            responses={state.responses.filter(r => r.requestId === req.id)}
-            onPress={() =>
-              navigation
-                .getParent()
-                ?.navigate('RequestDetails', { requestId: req.id })
-            }
-          />
-        ))}
+        {urgentNearby.map(cardFor)}
 
-        <View style={{ marginTop: spacing.lg, gap: 12 }}>
+        <View style={layout.actionStack}>
           <PrimaryButton
             label="Incoming requests — donor mode"
             tone="dark"
-            onPress={() => navigation.getParent()?.navigate('IncomingRequests')}
+            onPress={() => navigation.navigate('IncomingRequests')}
           />
           <PrimaryButton
             label="Blood compatibility chart"
             tone="dark"
-            onPress={() =>
-              navigation.getParent()?.navigate('CompatibilityChart')
-            }
+            onPress={() => navigation.navigate('CompatibilityChart')}
           />
         </View>
         <Text style={styles.demoNote}>
@@ -184,96 +202,102 @@ export function HomeScreen({ navigation }: { navigation: any }) {
   );
 }
 
-const styles = StyleSheet.create({
+function makeStyles(colors: Palette) {
+  return StyleSheet.create({
+  scrollContent: { paddingBottom: spacing.xxl },
   masthead: {
     backgroundColor: colors.primaryDark,
     paddingHorizontal: spacing.lg,
     paddingBottom: spacing.lg,
-    borderBottomLeftRadius: 28,
-    borderBottomRightRadius: 28,
+    borderBottomLeftRadius: radius.masthead,
+    borderBottomRightRadius: radius.masthead,
   },
-  mastheadTop: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  mastheadEyebrow: { ...type.eyebrow, color: '#F3C6CC' },
+  mastheadTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  mastheadEyebrow: { ...type.eyebrow, color: colors.onDark },
   mastheadTitle: {
-    fontSize: 23,
+    fontSize: fontSize.masthead,
     fontWeight: '800',
     color: colors.white,
-    marginTop: 2,
+    marginTop: spacing.hairline,
   },
   mastheadBody: {
-    fontSize: 16,
+    fontSize: fontSize.lg,
     lineHeight: 24,
-    color: '#F7E3E6',
-    marginTop: 16,
+    color: colors.onDarkMuted,
+    marginTop: spacing.md,
   },
   bellButton: {
     width: 52,
     height: 52,
-    borderRadius: 26,
+    borderRadius: radius.pill,
     borderWidth: 1.5,
     borderColor: 'rgba(255,255,255,0.45)',
     alignItems: 'center',
     justifyContent: 'center',
   },
+  bellPressed: { opacity: 0.75 },
   bellBadge: {
     position: 'absolute',
     top: -4,
     right: -4,
     minWidth: 22,
     height: 22,
-    borderRadius: 11,
-    backgroundColor: colors.white,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 5,
+    paddingHorizontal: spacing.xxs,
   },
-  bellBadgeText: { color: colors.primary, fontSize: 12, fontWeight: '800' },
+  bellBadgeText: {
+    color: colors.primaryText,
+    fontSize: fontSize.xs,
+    fontWeight: '800',
+  },
   emergencyCta: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
-    backgroundColor: colors.white,
+    gap: spacing.md,
+    backgroundColor: colors.surface,
     borderRadius: radius.lg,
     padding: spacing.md,
     marginTop: spacing.lg,
     minHeight: 76,
   },
   emergencyCtaTitle: {
-    fontSize: 21,
+    fontSize: fontSize.needTitle,
     fontWeight: '800',
     color: colors.primaryDark,
   },
   emergencyCtaSub: { ...type.small, color: colors.muted, fontWeight: '600' },
+  // Tinted strip, no border — distinct from white cards (BB-036).
   kpiStrip: {
     flexDirection: 'row',
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
+    backgroundColor: colors.primarySoft,
     borderRadius: radius.lg,
     paddingVertical: spacing.md,
     marginTop: spacing.lg,
   },
-  kpi: { flex: 1, alignItems: 'center', paddingHorizontal: 6 },
-  kpiValue: { fontSize: 26, fontWeight: '800', color: colors.primaryDark },
+  kpi: { flex: 1, alignItems: 'center', paddingHorizontal: spacing.xs },
+  kpiValue: {
+    fontSize: fontSize.kpi,
+    fontWeight: '800',
+    color: colors.primaryDark,
+    fontVariant: ['tabular-nums'],
+  },
   kpiLabel: {
     ...type.caption,
     color: colors.muted,
     textAlign: 'center',
     fontWeight: '700',
-    marginTop: 2,
+    marginTop: spacing.hairline,
   },
   kpiDivider: { width: 1, backgroundColor: colors.border },
   availabilityCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
     backgroundColor: colors.successSoft,
     borderRadius: radius.lg,
     padding: spacing.md,
     marginTop: spacing.md,
   },
-  availabilityTitle: { fontSize: 16.5, fontWeight: '800', color: colors.ink },
-  availabilityBody: { ...type.small, color: colors.muted, marginTop: 3 },
   emptyLine: { ...type.body, color: colors.muted },
   demoNote: {
     ...type.small,
@@ -281,4 +305,5 @@ const styles = StyleSheet.create({
     marginTop: spacing.lg,
     textAlign: 'center',
   },
-});
+  });
+}

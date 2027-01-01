@@ -1,29 +1,54 @@
 import React, { useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, spacing, type } from '../theme';
+import { fontSize, spacing, type, type Palette } from '../theme';
+import { useThemedStyles } from '../useThemeColors';
+import { useLayout } from '../components/layout';
 import {
   BrandMark,
   ChipRow,
   Field,
+  FormScroller,
   InfoBanner,
   PrimaryButton,
   SecondaryButton,
 } from '../components/ui';
-import { useApp } from '../state/AppContext';
-import { validateAuthInput } from '../domain/lifecycle';
+import { useAppActions } from '../state/AppContext';
+import {
+  validateAuthInput,
+  validateLastDonationDate,
+  validateSignUpChoices,
+  type LastDonationMode,
+} from '../domain/lifecycle';
+import { isEligible, nextEligibleDate } from '../domain/matching';
 import { BLOOD_GROUPS } from '../domain/matching';
-import type { BloodGroup, Role } from '../domain/types';
+import type { Availability, BloodGroup, Role } from '../domain/types';
 
-type NavProps = { navigation: any };
+import type { RootScreenProps } from '../navigation/types';
 
-export function WelcomeScreen({ navigation }: NavProps) {
+export function WelcomeScreen({ navigation }: RootScreenProps<'Welcome'>) {
+  const styles = useThemedStyles(makeStyles);
+  const layout = useLayout();
   const insets = useSafeAreaInsets();
-  const { signInDemo } = useApp();
+  const { signInDemo } = useAppActions();
+  const [submitting, setSubmitting] = useState(false);
+  const continueDemo = () => {
+    if (submitting) {
+      return;
+    }
+    setSubmitting(true);
+    if (!signInDemo().ok) {
+      setSubmitting(false);
+      Alert.alert(
+        'Demo sign-in unavailable',
+        'Simulated accounts are disabled in this build.',
+      );
+    }
+  };
   return (
-    <ScrollView
+    <FormScroller
       contentContainerStyle={[styles.welcome, { paddingTop: insets.top + 36 }]}
-      style={{ backgroundColor: colors.primaryDark }}
+      style={layout.primaryDarkBg}
     >
       <BrandMark size={72} />
       <Text style={styles.welcomeEyebrow}>Smart emergency blood matching</Text>
@@ -46,18 +71,22 @@ export function WelcomeScreen({ navigation }: NavProps) {
           3 · Phone numbers appear only after a donor accepts
         </Text>
       </View>
-      <View style={{ gap: 12, marginTop: spacing.lg }}>
+      <View style={layout.actionStack}>
         <PrimaryButton
           label="Continue as demo requester"
-          onPress={signInDemo}
+          onPress={continueDemo}
           tone="dark"
+          disabled={submitting}
+          loading={submitting}
         />
         <SecondaryButton
           label="Sign in"
+          disabled={submitting}
           onPress={() => navigation.navigate('SignIn')}
         />
         <SecondaryButton
           label="Create account"
+          disabled={submitting}
           onPress={() => navigation.navigate('SignUp')}
         />
       </View>
@@ -65,26 +94,52 @@ export function WelcomeScreen({ navigation }: NavProps) {
         Semester demo with seeded fictional donors. BloodBridge never replaces
         hospital screening, blood typing and cross-matching.
       </Text>
-    </ScrollView>
+    </FormScroller>
   );
 }
 
-export function SignInScreen({ navigation }: NavProps) {
-  const { signIn, signInDemo } = useApp();
+export function SignInScreen({ navigation }: RootScreenProps<'SignIn'>) {
+  const styles = useThemedStyles(makeStyles);
+  const layout = useLayout();
+  const { signIn, signInDemo } = useAppActions();
   const [email, setEmail] = useState('demo@bloodbridge.local');
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [submitting, setSubmitting] = useState(false);
 
   const submit = () => {
+    if (submitting) {
+      return;
+    }
     const found = validateAuthInput({ email, password });
     setErrors(found);
     if (Object.keys(found).length === 0) {
-      signIn(email);
+      setSubmitting(true);
+      if (!signIn(email).ok) {
+        setSubmitting(false);
+        Alert.alert(
+          'Sign-in unavailable',
+          'Simulated accounts are disabled in this build.',
+        );
+      }
+    }
+  };
+  const continueDemo = () => {
+    if (submitting) {
+      return;
+    }
+    setSubmitting(true);
+    if (!signInDemo().ok) {
+      setSubmitting(false);
+      Alert.alert(
+        'Demo sign-in unavailable',
+        'Simulated accounts are disabled in this build.',
+      );
     }
   };
 
   return (
-    <ScrollView
+    <FormScroller
       contentContainerStyle={styles.formPage}
       keyboardShouldPersistTaps="handled"
     >
@@ -98,6 +153,7 @@ export function SignInScreen({ navigation }: NavProps) {
       <Field
         label="Email"
         value={email}
+        maxLength={254}
         onChangeText={setEmail}
         error={errors.email}
         keyboardType="email-address"
@@ -108,41 +164,105 @@ export function SignInScreen({ navigation }: NavProps) {
       <Field
         label="Password"
         value={password}
+        maxLength={128}
         onChangeText={setPassword}
         error={errors.password}
         secureTextEntry
         autoComplete="password"
         placeholder="At least 6 characters (demo)"
       />
-      <PrimaryButton label="Sign in to BloodBridge" onPress={submit} />
-      <View style={{ height: 12 }} />
+      <PrimaryButton
+        label="Sign in to BloodBridge"
+        onPress={submit}
+        disabled={submitting}
+        loading={submitting}
+      />
+      <View style={layout.spacer12} />
       <SecondaryButton
         label="Use demo requester instead"
-        onPress={signInDemo}
+        disabled={submitting}
+        onPress={continueDemo}
       />
-      <View style={{ height: 12 }} />
+      <View style={layout.spacer12} />
       <SecondaryButton
         label="Create a new account"
+        disabled={submitting}
         onPress={() => navigation.navigate('SignUp')}
       />
-    </ScrollView>
+    </FormScroller>
   );
 }
 
-export function SignUpScreen({ navigation }: NavProps) {
-  const { signUp } = useApp();
+export function SignUpScreen({ navigation }: RootScreenProps<'SignUp'>) {
+  const styles = useThemedStyles(makeStyles);
+  const layout = useLayout();
+  const { signUp } = useAppActions();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState<Role>('both');
-  const [bloodGroup, setBloodGroup] = useState<BloodGroup>('B+');
-  const [city, setCity] = useState('Lahore');
+  // BB-039: no leading defaults — role, blood group, availability and
+  // last-donation status are explicit choices; donor fields only appear
+  // for donor/both roles.
+  const [role, setRole] = useState<Role | null>(null);
+  const [bloodGroup, setBloodGroup] = useState<BloodGroup | null>(null);
+  const [availability, setAvailability] = useState<Availability | null>(null);
+  const [lastDonationMode, setLastDonationMode] =
+    useState<LastDonationMode | null>(null);
+  const [lastDonationDate, setLastDonationDate] = useState('');
+  const [city, setCity] = useState('');
   const [area, setArea] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [submitting, setSubmitting] = useState(false);
+
+  const clearError = (key: string) =>
+    setErrors(prev => {
+      if (!prev[key]) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+
+  const isDonor = role === 'donor' || role === 'both';
+  const eligibilityHint = (() => {
+    if (!isDonor || !lastDonationMode) {
+      return undefined;
+    }
+    if (lastDonationMode === 'never') {
+      return 'First-time donor: eligible now, subject to hospital screening.';
+    }
+    if (validateLastDonationDate(lastDonationDate, new Date())) {
+      return undefined;
+    }
+    const eligible = isEligible(lastDonationDate, 90, new Date());
+    const next = nextEligibleDate(lastDonationDate, 90);
+    return eligible
+      ? 'Eligible now under the 90-day demo cooldown, subject to hospital screening.'
+      : `In cooldown under the 90-day demo rule; eligible again ${
+          next ?? ''
+        }. You can still join — matching will wait.`;
+  })();
 
   const submit = () => {
-    const found = validateAuthInput({ email, password, name, phone });
+    if (submitting) {
+      return;
+    }
+    const found = validateAuthInput({
+      email,
+      password,
+      name,
+      phone,
+      role: role ?? undefined,
+    });
+    Object.assign(
+      found,
+      validateSignUpChoices(
+        { role, bloodGroup, availability, lastDonationMode, lastDonationDate },
+        new Date(),
+      ),
+    );
     if (!area.trim()) {
       found.area = 'Area is required.';
     }
@@ -150,21 +270,36 @@ export function SignUpScreen({ navigation }: NavProps) {
       found.city = 'City is required.';
     }
     setErrors(found);
-    if (Object.keys(found).length === 0) {
-      signUp({
+    if (Object.keys(found).length === 0 && role) {
+      setSubmitting(true);
+      const result = signUp({
         name: name.trim(),
         email: email.trim(),
         phone: phone.trim(),
         role,
-        bloodGroup,
+        bloodGroup: isDonor ? bloodGroup : null,
         city: city.trim(),
         area: area.trim(),
+        availability: availability ?? 'unavailable',
+        lastDonationDate:
+          isDonor && lastDonationMode === 'date'
+            ? lastDonationDate.trim()
+            : null,
       });
+      if (!result.ok) {
+        setSubmitting(false);
+        Alert.alert(
+          'Sign-up unavailable',
+          result.reason === 'non_demo'
+            ? 'Simulated accounts are disabled in this build.'
+            : 'Choose your blood group explicitly before creating a donor account.',
+        );
+      }
     }
   };
 
   return (
-    <ScrollView
+    <FormScroller
       contentContainerStyle={styles.formPage}
       keyboardShouldPersistTaps="handled"
     >
@@ -178,7 +313,11 @@ export function SignUpScreen({ navigation }: NavProps) {
       <Field
         label="Full name"
         value={name}
-        onChangeText={setName}
+        maxLength={80}
+        onChangeText={v => {
+          setName(v);
+          clearError('name');
+        }}
         error={errors.name}
         autoComplete="name"
         placeholder="Your name"
@@ -186,105 +325,216 @@ export function SignUpScreen({ navigation }: NavProps) {
       <Field
         label="Email"
         value={email}
-        onChangeText={setEmail}
+        maxLength={254}
+        onChangeText={v => {
+          setEmail(v);
+          clearError('email');
+        }}
         error={errors.email}
         keyboardType="email-address"
         autoCapitalize="none"
+        autoComplete="email"
         placeholder="you@example.com"
-      />
-      <Field
-        label="Mobile number"
-        value={phone}
-        onChangeText={setPhone}
-        error={errors.phone}
-        keyboardType="phone-pad"
-        placeholder="0300-0000000"
-      />
-      <Field
-        label="Password"
-        value={password}
-        onChangeText={setPassword}
-        error={errors.password}
-        secureTextEntry
-        placeholder="At least 6 characters (demo)"
       />
       <ChipRow
         label="I am joining as"
         value={role}
-        onChange={setRole}
+        onChange={v => {
+          setRole(v);
+          clearError('role');
+        }}
+        error={errors.role}
         options={[
           { value: 'both', label: 'Donor & requester' },
           { value: 'donor', label: 'Donor' },
           { value: 'requester', label: 'Requester' },
         ]}
       />
-      <ChipRow
-        label="My blood group"
-        value={bloodGroup}
-        onChange={setBloodGroup}
-        options={BLOOD_GROUPS.map(g => ({ value: g, label: g }))}
-      />
+      {role ? (
+        <Field
+          label={
+            role === 'requester'
+              ? 'Mobile number (optional for requesters)'
+              : 'Mobile number (required for donors)'
+          }
+          value={phone}
+          maxLength={20}
+          onChangeText={v => {
+            setPhone(v);
+            clearError('phone');
+          }}
+          error={errors.phone}
+          keyboardType="phone-pad"
+          autoComplete="tel"
+          placeholder="0300-0000000"
+        />
+      ) : null}
+      {isDonor ? (
+        <>
+          <ChipRow
+            label="My blood group"
+            value={bloodGroup}
+            onChange={v => {
+              setBloodGroup(v);
+              clearError('bloodGroup');
+            }}
+            error={errors.bloodGroup}
+            hint="Choose explicitly — matching never guesses your group."
+            options={BLOOD_GROUPS.map(g => ({ value: g, label: g }))}
+          />
+          <ChipRow
+            label="Availability"
+            value={availability}
+            onChange={v => {
+              setAvailability(v);
+              clearError('availability');
+            }}
+            error={errors.availability}
+            options={[
+              { value: 'now', label: 'Available now' },
+              { value: 'today', label: 'Available today' },
+              { value: 'recent', label: 'Recently active' },
+              { value: 'unavailable', label: 'Unavailable' },
+            ]}
+          />
+          <ChipRow
+            label="Have you donated blood before?"
+            value={lastDonationMode}
+            onChange={v => {
+              setLastDonationMode(v);
+              clearError('lastDonation');
+            }}
+            error={
+              lastDonationMode === 'never' ? errors.lastDonation : undefined
+            }
+            options={[
+              { value: 'never', label: 'Never donated' },
+              { value: 'date', label: 'Yes — enter date' },
+            ]}
+          />
+          {lastDonationMode === 'date' ? (
+            <Field
+              label="Last donation date (YYYY-MM-DD)"
+              value={lastDonationDate}
+              maxLength={10}
+              onChangeText={v => {
+                setLastDonationDate(v);
+                clearError('lastDonation');
+              }}
+              error={errors.lastDonation}
+              hint={eligibilityHint}
+              placeholder="2026-06-01"
+              keyboardType="numbers-and-punctuation"
+            />
+          ) : eligibilityHint ? (
+            <Text style={styles.eligibilityHint}>{eligibilityHint}</Text>
+          ) : null}
+        </>
+      ) : null}
       <Field
         label="City"
         value={city}
-        onChangeText={setCity}
+        maxLength={60}
+        onChangeText={v => {
+          setCity(v);
+          clearError('city');
+        }}
         error={errors.city}
+        placeholder="e.g. Lahore"
       />
       <Field
         label="Area"
         value={area}
-        onChangeText={setArea}
+        maxLength={60}
+        onChangeText={v => {
+          setArea(v);
+          clearError('area');
+        }}
         error={errors.area}
         placeholder="e.g. Johar Town"
       />
+      <Field
+        label="Password"
+        value={password}
+        maxLength={128}
+        onChangeText={v => {
+          setPassword(v);
+          clearError('password');
+        }}
+        error={errors.password}
+        secureTextEntry
+        autoComplete="new-password"
+        placeholder="At least 6 characters (demo)"
+      />
       <InfoBanner
         title="Privacy promise"
-        body="Your phone number is never shown publicly. It is revealed to a requester only after you accept their request."
+        body="Your phone number is never shown publicly. It is revealed to a requester only after you accept their request, and hidden again when that request closes."
       />
-      <PrimaryButton label="Create demo account" onPress={submit} />
-      <View style={{ height: 12 }} />
+      <PrimaryButton
+        label="Create demo account"
+        onPress={submit}
+        disabled={submitting}
+        loading={submitting}
+      />
+      <View style={layout.spacer12} />
       <SecondaryButton
         label="Already have an account? Sign in"
+        disabled={submitting}
         onPress={() => navigation.navigate('SignIn')}
       />
-    </ScrollView>
+    </FormScroller>
   );
 }
 
-const styles = StyleSheet.create({
-  welcome: { padding: spacing.lg, paddingBottom: 44, flexGrow: 1 },
-  welcomeEyebrow: { ...type.eyebrow, color: '#F3C6CC', marginTop: 26 },
+function makeStyles(colors: Palette) {
+  return StyleSheet.create({
+  welcome: { padding: spacing.lg, paddingBottom: spacing.xxl, flexGrow: 1 },
+  welcomeEyebrow: {
+    ...type.eyebrow,
+    color: colors.onDark,
+    marginTop: spacing.lg,
+  },
   welcomeTitle: {
-    fontSize: 46,
+    fontSize: fontSize.welcome,
     fontWeight: '800',
     color: colors.white,
     letterSpacing: -1,
-    marginTop: 6,
+    marginTop: spacing.xs,
   },
   welcomeBody: {
-    fontSize: 18,
+    fontSize: fontSize.xxl,
     lineHeight: 27,
-    color: '#F7E3E6',
-    marginTop: 12,
+    color: colors.onDarkMuted,
+    marginTop: spacing.sm,
   },
-  welcomePoints: { marginTop: spacing.lg, gap: 10 },
+  welcomePoints: { marginTop: spacing.lg, gap: spacing.sm },
   welcomePoint: {
-    fontSize: 16,
+    fontSize: fontSize.lg,
     lineHeight: 23,
     color: colors.white,
     fontWeight: '600',
   },
-  welcomeDisclaimer: { ...type.small, color: '#E9B9C0', marginTop: spacing.lg },
+  welcomeDisclaimer: {
+    ...type.small,
+    color: colors.onDarkFaint,
+    marginTop: spacing.lg,
+  },
   formPage: {
     padding: spacing.lg,
-    paddingBottom: 44,
+    paddingBottom: spacing.xxl,
     backgroundColor: colors.paper,
     flexGrow: 1,
   },
   formTitle: { ...type.display, color: colors.ink },
+  eligibilityHint: {
+    ...type.small,
+    color: colors.muted,
+    marginBottom: spacing.md,
+  },
   formSubtitle: {
     ...type.body,
     color: colors.muted,
     marginVertical: spacing.md,
   },
-});
+  });
+}

@@ -1,15 +1,22 @@
 import React from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
+  type ScrollViewProps,
   type TextInputProps,
 } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
-import { colors, radius, spacing, type } from '../theme';
+import { fontSize, radius, spacing, type, type Palette } from '../theme';
+import { useThemeColors, useThemedStyles } from '../useThemeColors';
+import { useLayout } from './layout';
 import type { BloodGroup, RequestStatus, Urgency } from '../domain/types';
 
 /* ---------- Icons (simple stroke SVG, no emoji) ---------- */
@@ -48,12 +55,14 @@ const PATHS: Record<IconName, string> = {
 export function Icon({
   name,
   size = 24,
-  color = colors.ink,
+  color,
 }: {
   name: IconName;
   size?: number;
   color?: string;
 }) {
+  const colors = useThemeColors();
+  const stroke = color ?? colors.ink;
   return (
     <Svg
       width={size}
@@ -63,7 +72,7 @@ export function Icon({
     >
       <Path
         d={PATHS[name]}
-        stroke={color}
+        stroke={stroke}
         strokeWidth={1.9}
         fill="none"
         strokeLinecap="round"
@@ -74,7 +83,7 @@ export function Icon({
           cx={12}
           cy={10}
           r={2.6}
-          stroke={color}
+          stroke={stroke}
           strokeWidth={1.9}
           fill="none"
         />
@@ -84,8 +93,11 @@ export function Icon({
 }
 
 export function BrandMark({ size = 56 }: { size?: number }) {
+  const styles = useThemedStyles(makeStyles);
   return (
     <View
+      accessible
+      accessibilityRole="image"
       accessibilityLabel="BloodBridge logo"
       style={[
         styles.brandMark,
@@ -94,6 +106,34 @@ export function BrandMark({ size = 56 }: { size?: number }) {
     >
       <Text style={[styles.brandPlus, { fontSize: size * 0.52 }]}>+</Text>
     </View>
+  );
+}
+
+/* ---------- Keyboard-safe form scrolling (RD-013) ---------- */
+
+/**
+ * KeyboardAvoidingView wrapper for form surfaces: iOS pads, Android
+ * resizes height. Without it the software keyboard covers the
+ * focused field and the submit button on small screens.
+ */
+export function KeyboardAvoider({ children }: { children: React.ReactNode }) {
+  const layout = useLayout();
+  return (
+    <KeyboardAvoidingView
+      style={layout.flex1}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    >
+      {children}
+    </KeyboardAvoidingView>
+  );
+}
+
+/** ScrollView for screens with text fields (auth/request/settings). */
+export function FormScroller(props: ScrollViewProps) {
+  return (
+    <KeyboardAvoider>
+      <ScrollView keyboardShouldPersistTaps="handled" {...props} />
+    </KeyboardAvoider>
   );
 }
 
@@ -112,6 +152,8 @@ export function PrimaryButton({
   loading?: boolean;
   tone?: 'primary' | 'dark' | 'success';
 }) {
+  const colors = useThemeColors();
+  const styles = useThemedStyles(makeStyles);
   const bg =
     tone === 'success'
       ? colors.success
@@ -122,18 +164,32 @@ export function PrimaryButton({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ disabled: !!disabled }}
+      accessibilityState={{ disabled: !!(disabled || loading) }}
       disabled={disabled || loading}
       onPress={onPress}
       style={({ pressed }) => [
         styles.primaryBtn,
-        { backgroundColor: bg, opacity: disabled ? 0.45 : pressed ? 0.85 : 1 },
+        disabled && !loading
+          ? // RC-034: solid sand + muted label (5.05:1) instead of
+            // 45%-opacity wash that made the label hard to read.
+            styles.primaryBtnDisabled
+          : {
+              backgroundColor: bg,
+              opacity: loading ? 0.7 : pressed ? 0.85 : 1,
+            },
       ]}
     >
       {loading ? (
         <ActivityIndicator color={colors.white} />
       ) : (
-        <Text style={styles.primaryBtnText}>{label}</Text>
+        <Text
+          style={[
+            styles.primaryBtnText,
+            disabled && !loading && styles.primaryBtnTextDisabled,
+          ]}
+        >
+          {label}
+        </Text>
       )}
     </Pressable>
   );
@@ -143,24 +199,41 @@ export function SecondaryButton({
   label,
   onPress,
   danger,
+  disabled,
 }: {
   label: string;
   onPress: () => void;
   danger?: boolean;
+  disabled?: boolean;
 }) {
+  const colors = useThemeColors();
+  const styles = useThemedStyles(makeStyles);
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={{ disabled: !!disabled }}
+      disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [
         styles.secondaryBtn,
         danger && styles.secondaryBtnDanger,
-        pressed && { opacity: 0.75 },
+        // RD-012: solid disabled treatment (like PrimaryButton
+        // RC-034), not a 45%-opacity wash. Computed contrast:
+        // muted label on sand 5.05:1 (text floor 4.5:1),
+        // borderStrong boundary on sand 3.09:1 (SC 1.4.11 floor 3:1).
+        // Danger identity is dropped while disabled so a disabled
+        // destructive action does not still read as live-red.
+        disabled && styles.secondaryBtnDisabled,
+        pressed && !disabled && { opacity: 0.75 },
       ]}
     >
       <Text
-        style={[styles.secondaryBtnText, danger && { color: colors.danger }]}
+        style={[
+          styles.secondaryBtnText,
+          danger && !disabled && { color: colors.danger },
+          disabled && styles.secondaryBtnTextDisabled,
+        ]}
       >
         {label}
       </Text>
@@ -171,17 +244,37 @@ export function SecondaryButton({
 export function Field({
   label,
   error,
+  hint,
+  maxLength = 500,
   ...props
-}: TextInputProps & { label: string; error?: string }) {
+}: TextInputProps & { label: string; error?: string; hint?: string }) {
+  const colors = useThemeColors();
+  const styles = useThemedStyles(makeStyles);
   return (
     <View style={styles.fieldWrap}>
       <Text style={styles.fieldLabel}>{label}</Text>
       <TextInput
         {...props}
+        // BB-018: no unbounded text input; call sites pass tighter caps.
+        maxLength={maxLength}
         accessibilityLabel={label}
-        placeholderTextColor="#A08B90"
-        style={[styles.input, error ? styles.inputError : null]}
+        // RD-012: RN has no aria-describedby/aria-invalid; the
+        // programmatic association available is accessibilityHint
+        // (read with the label on focus) + the polite live region
+        // below announcing the error when it appears. Error wins
+        // over hint, matching the visible hint/error swap.
+        accessibilityHint={error ?? hint}
+        placeholderTextColor={colors.placeholder}
+        // RC-034: multiline fields (notes, JSON paste) need room and
+        // top alignment, not a 54dp vertically-centred box.
+        textAlignVertical={props.multiline ? 'top' : undefined}
+        style={[
+          styles.input,
+          props.multiline ? styles.inputMultiline : null,
+          error ? styles.inputError : null,
+        ]}
       />
+      {hint && !error ? <Text style={styles.hintText}>{hint}</Text> : null}
       {error ? (
         <Text accessibilityLiveRegion="polite" style={styles.errorText}>
           {error}
@@ -196,15 +289,25 @@ export function ChipRow<T extends string>({
   options,
   value,
   onChange,
+  error,
+  hint,
 }: {
   label: string;
   options: { value: T; label: string }[];
-  value: T;
+  /** Null = nothing chosen yet; no silent default (BB-039). */
+  value: T | null;
   onChange: (v: T) => void;
+  error?: string;
+  hint?: string;
 }) {
+  const styles = useThemedStyles(makeStyles);
   return (
     <View style={styles.fieldWrap}>
       <Text style={styles.fieldLabel}>{label}</Text>
+      {/* RC-010: no radiogroup role/label on this container — without
+          `accessible` it is inert, and with it the radio children
+          would be swallowed into one stop. Each chip label carries
+          the group name ("Role: Donor") instead. */}
       <View style={styles.chipRow}>
         {options.map(opt => {
           const selected = opt.value === value;
@@ -213,9 +316,16 @@ export function ChipRow<T extends string>({
               key={opt.value}
               accessibilityRole="radio"
               accessibilityLabel={`${label}: ${opt.label}`}
+              // RD-012: same association as Field (hint + live region).
+              accessibilityHint={error ?? hint}
               accessibilityState={{ selected }}
               onPress={() => onChange(opt.value)}
-              style={[styles.chip, selected && styles.chipSelected]}
+              style={({ pressed }) => [
+                styles.chip,
+                selected && styles.chipSelected,
+                // RC-034: pressed feedback on every tappable surface.
+                pressed && styles.chipPressed,
+              ]}
             >
               <Text
                 style={[styles.chipText, selected && styles.chipTextSelected]}
@@ -226,6 +336,12 @@ export function ChipRow<T extends string>({
           );
         })}
       </View>
+      {hint && !error ? <Text style={styles.hintText}>{hint}</Text> : null}
+      {error ? (
+        <Text accessibilityLiveRegion="polite" style={styles.errorText}>
+          {error}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -239,29 +355,37 @@ export function BloodBadge({
   group: BloodGroup;
   large?: boolean;
 }) {
+  const styles = useThemedStyles(makeStyles);
   return (
     <View
+      accessible
+      accessibilityRole="text"
       accessibilityLabel={`Blood group ${group}`}
       style={[styles.bloodBadge, large && styles.bloodBadgeLarge]}
     >
-      <Text style={[styles.bloodBadgeText, large && { fontSize: 20 }]}>
+      <Text
+        style={[styles.bloodBadgeText, large && styles.bloodBadgeTextLarge]}
+      >
         {group}
       </Text>
     </View>
   );
 }
 
-const URGENCY_STYLE: Record<
-  Urgency,
-  { bg: string; fg: string; label: string }
-> = {
-  critical: { bg: colors.primarySoft, fg: colors.primary, label: 'Critical' },
-  urgent: { bg: colors.amberSoft, fg: colors.amber, label: 'Urgent' },
-  planned: { bg: colors.slateSoft, fg: colors.slate, label: 'Planned' },
-};
+function urgencyStyle(
+  colors: Palette,
+): Record<Urgency, { bg: string; fg: string; label: string }> {
+  return {
+    critical: { bg: colors.primarySoft, fg: colors.primaryText, label: 'Critical' },
+    urgent: { bg: colors.amberSoft, fg: colors.amber, label: 'Urgent' },
+    planned: { bg: colors.slateSoft, fg: colors.slate, label: 'Planned' },
+  };
+}
 
 export function UrgencyBadge({ urgency }: { urgency: Urgency }) {
-  const s = URGENCY_STYLE[urgency];
+  const colors = useThemeColors();
+  const styles = useThemedStyles(makeStyles);
+  const s = urgencyStyle(colors)[urgency];
   return (
     <View style={[styles.badge, { backgroundColor: s.bg }]}>
       <Text style={[styles.badgeText, { color: s.fg }]}>{s.label}</Text>
@@ -278,6 +402,8 @@ const STATUS_LABEL: Record<RequestStatus, string> = {
 };
 
 export function StatusBadge({ status }: { status: RequestStatus }) {
+  const colors = useThemeColors();
+  const styles = useThemedStyles(makeStyles);
   const done = status === 'fulfilled';
   const dead = status === 'cancelled' || status === 'expired';
   return (
@@ -306,8 +432,11 @@ export function StatusBadge({ status }: { status: RequestStatus }) {
 }
 
 export function ScorePill({ score }: { score: number }) {
+  const styles = useThemedStyles(makeStyles);
   return (
     <View
+      accessible
+      accessibilityRole="text"
       accessibilityLabel={`Match score ${score} out of 100`}
       style={styles.scorePill}
     >
@@ -324,6 +453,7 @@ export function SectionTitle({
   children: string;
   action?: React.ReactNode;
 }) {
+  const styles = useThemedStyles(makeStyles);
   return (
     <View style={styles.sectionTitleRow}>
       <Text accessibilityRole="header" style={styles.sectionTitle}>
@@ -339,20 +469,28 @@ export function EmptyState({
   body,
   actionLabel,
   onAction,
+  actionDisabled,
 }: {
   title: string;
   body: string;
   actionLabel?: string;
   onAction?: () => void;
+  actionDisabled?: boolean;
 }) {
+  const colors = useThemeColors();
+  const styles = useThemedStyles(makeStyles);
   return (
     <View style={styles.empty}>
       <Icon name="droplet" size={34} color={colors.muted} />
       <Text style={styles.emptyTitle}>{title}</Text>
       <Text style={styles.emptyBody}>{body}</Text>
       {actionLabel && onAction ? (
-        <View style={{ marginTop: spacing.md, alignSelf: 'stretch' }}>
-          <SecondaryButton label={actionLabel} onPress={onAction} />
+        <View style={styles.emptyAction}>
+          <SecondaryButton
+            label={actionLabel}
+            onPress={onAction}
+            disabled={actionDisabled}
+          />
         </View>
       ) : null}
     </View>
@@ -360,10 +498,13 @@ export function EmptyState({
 }
 
 export function InfoBanner({ title, body }: { title: string; body: string }) {
+  const colors = useThemeColors();
+  const styles = useThemedStyles(makeStyles);
+  const layout = useLayout();
   return (
     <View style={styles.infoBanner}>
-      <Icon name="shield" size={22} color={colors.primary} />
-      <View style={{ flex: 1 }}>
+      <Icon name="shield" size={22} color={colors.primaryText} />
+      <View style={layout.flex1}>
         <Text style={styles.infoTitle}>{title}</Text>
         <Text style={styles.infoBody}>{body}</Text>
       </View>
@@ -371,14 +512,77 @@ export function InfoBanner({ title, body }: { title: string; body: string }) {
   );
 }
 
-const styles = StyleSheet.create({
+/**
+ * One switch target including its label (BB-034): the whole row is a
+ * >=48dp pressable with switch semantics; the visual Switch is hidden
+ * from accessibility so TalkBack gets a single stop.
+ */
+export function SwitchRow({
+  label,
+  title,
+  body,
+  value,
+  disabled,
+  onValueChange,
+}: {
+  label: string;
+  title: string;
+  body?: string;
+  value: boolean;
+  disabled?: boolean;
+  onValueChange: (v: boolean) => void;
+}) {
+  const colors = useThemeColors();
+  const styles = useThemedStyles(makeStyles);
+  const layout = useLayout();
+  return (
+    <Pressable
+      accessibilityRole="switch"
+      accessibilityLabel={label}
+      accessibilityState={{ checked: value, disabled: !!disabled }}
+      disabled={disabled}
+      onPress={() => onValueChange(!value)}
+      style={({ pressed }) => [
+        styles.switchRow,
+        pressed && !disabled && styles.switchRowPressed,
+        disabled && styles.switchRowDisabled,
+      ]}
+    >
+      <View style={layout.flex1}>
+        <Text style={styles.switchTitle}>{title}</Text>
+        {body ? <Text style={styles.switchBody}>{body}</Text> : null}
+      </View>
+      <View
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+      >
+        <Switch
+          value={value}
+          disabled={disabled}
+          onValueChange={onValueChange}
+          trackColor={{
+            // RC-010: off-track was colors.border at 1.43:1 on white
+            // (SC 1.4.11 needs 3:1); borderStrong is 3.77:1 on white,
+            // 3.54:1 on paper; success is 5.33:1 / 5.00:1.
+            false: colors.borderStrong,
+            true: colors.success,
+          }}
+          thumbColor={colors.white}
+        />
+      </View>
+    </Pressable>
+  );
+}
+
+function makeStyles(colors: Palette) {
+  return StyleSheet.create({
   brandMark: {
-    backgroundColor: colors.white,
+    backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },
   brandPlus: {
-    color: colors.primary,
+    color: colors.primaryText,
     fontWeight: '800',
     lineHeight: undefined,
   },
@@ -388,97 +592,125 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: spacing.lg,
-    paddingVertical: 14,
+    paddingVertical: spacing.md,
   },
-  primaryBtnText: { color: colors.white, fontSize: 17, fontWeight: '700' },
+  primaryBtnText: {
+    color: colors.white,
+    fontSize: fontSize.xl,
+    fontWeight: '700',
+  },
+  primaryBtnDisabled: { backgroundColor: colors.sand },
+  primaryBtnTextDisabled: { color: colors.muted },
   secondaryBtn: {
     minHeight: 52,
     borderRadius: radius.md,
     borderWidth: 1.5,
-    borderColor: colors.primary,
+    borderColor: colors.primaryText,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: spacing.lg,
-    paddingVertical: 12,
+    paddingVertical: spacing.sm,
     backgroundColor: colors.surface,
   },
   secondaryBtnDanger: { borderColor: colors.danger },
-  secondaryBtnText: { color: colors.primary, fontSize: 16, fontWeight: '700' },
+  secondaryBtnDisabled: {
+    backgroundColor: colors.sand,
+    borderColor: colors.borderStrong,
+  },
+  secondaryBtnTextDisabled: { color: colors.muted },
+  secondaryBtnText: {
+    color: colors.primaryText,
+    fontSize: fontSize.lg,
+    fontWeight: '700',
+  },
   fieldWrap: { marginBottom: spacing.md },
   fieldLabel: {
-    fontSize: 15,
+    fontSize: fontSize.base,
     fontWeight: '700',
     color: colors.ink,
-    marginBottom: 7,
+    marginBottom: spacing.xs,
   },
   input: {
     minHeight: 54,
     borderWidth: 1.5,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
     borderRadius: radius.md,
     backgroundColor: colors.surface,
-    paddingHorizontal: 14,
-    fontSize: 16,
+    paddingHorizontal: spacing.md,
+    fontSize: fontSize.lg,
     color: colors.ink,
   },
   inputError: { borderColor: colors.danger },
+  inputMultiline: { minHeight: 96, paddingTop: spacing.sm },
+  hintText: {
+    color: colors.muted,
+    fontSize: fontSize.md,
+    marginTop: spacing.xs,
+  },
   errorText: {
     color: colors.danger,
-    fontSize: 14,
-    marginTop: 6,
+    fontSize: fontSize.md,
+    marginTop: spacing.xs,
     fontWeight: '600',
   },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   chip: {
     minHeight: 48,
-    paddingHorizontal: 16,
+    paddingHorizontal: spacing.md,
     borderRadius: radius.pill,
     borderWidth: 1.5,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
     backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },
   chipSelected: {
     backgroundColor: colors.primary,
-    borderColor: colors.primary,
+    borderColor: colors.primaryText,
   },
-  chipText: { fontSize: 15, fontWeight: '700', color: colors.ink },
+  chipPressed: { opacity: 0.75 },
+  chipText: { fontSize: fontSize.base, fontWeight: '700', color: colors.ink },
   chipTextSelected: { color: colors.white },
   bloodBadge: {
     minWidth: 52,
     minHeight: 52,
-    borderRadius: 14,
+    borderRadius: radius.badge,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 8,
+    paddingHorizontal: spacing.xs,
   },
-  bloodBadgeLarge: { minWidth: 72, minHeight: 72, borderRadius: 20 },
-  bloodBadgeText: { color: colors.white, fontSize: 17, fontWeight: '800' },
+  bloodBadgeLarge: { minWidth: 72, minHeight: 72, borderRadius: radius.lg },
+  bloodBadgeText: {
+    color: colors.white,
+    fontSize: fontSize.xl,
+    fontWeight: '800',
+  },
+  bloodBadgeTextLarge: { fontSize: fontSize.displaySm },
   badge: {
     borderRadius: radius.pill,
-    paddingHorizontal: 11,
-    paddingVertical: 5,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xxs,
     alignSelf: 'flex-start',
   },
-  badgeText: { fontSize: 13, fontWeight: '800' },
+  badgeText: { fontSize: fontSize.sm, fontWeight: '800' },
   scorePill: {
     alignItems: 'center',
     backgroundColor: colors.primarySoft,
-    borderRadius: 14,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    borderRadius: radius.badge,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
     minWidth: 64,
   },
   scoreValue: {
-    fontSize: 22,
+    fontVariant: ['tabular-nums'],
+    fontSize: fontSize.score,
     fontWeight: '800',
-    color: colors.primary,
+    color: colors.primaryText,
     lineHeight: 24,
   },
   scoreCaption: {
-    fontSize: 11,
+    fontSize: fontSize.xs,
     fontWeight: '700',
     color: colors.muted,
     textTransform: 'uppercase',
@@ -502,29 +734,45 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     marginVertical: spacing.sm,
   },
+  emptyAction: { marginTop: spacing.md, alignSelf: 'stretch' },
   emptyTitle: {
-    fontSize: 17,
+    fontSize: fontSize.xl,
     fontWeight: '700',
     color: colors.ink,
-    marginTop: 10,
+    marginTop: spacing.sm,
     textAlign: 'center',
   },
   emptyBody: {
     ...type.small,
     color: colors.muted,
     textAlign: 'center',
-    marginTop: 5,
+    marginTop: spacing.xxs,
   },
   infoBanner: {
     flexDirection: 'row',
-    gap: 12,
+    gap: spacing.sm,
     backgroundColor: colors.primarySoft,
     borderLeftWidth: 4,
-    borderLeftColor: colors.primary,
+    borderLeftColor: colors.primaryText,
     borderRadius: radius.sm,
     padding: spacing.md,
     marginVertical: spacing.sm,
   },
-  infoTitle: { fontSize: 15, fontWeight: '800', color: colors.ink },
-  infoBody: { ...type.small, color: colors.ink, marginTop: 3 },
-});
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    minHeight: 48,
+  },
+  switchRowPressed: { opacity: 0.75 },
+  switchRowDisabled: { opacity: 0.55 },
+  switchTitle: {
+    fontSize: fontSize.rowTitle,
+    fontWeight: '800',
+    color: colors.ink,
+  },
+  switchBody: { ...type.small, color: colors.muted, marginTop: spacing.xxs },
+  infoTitle: { fontSize: fontSize.base, fontWeight: '800', color: colors.ink },
+  infoBody: { ...type.small, color: colors.ink, marginTop: spacing.xxs },
+  });
+}

@@ -1,37 +1,57 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
+  FlatList,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   View,
 } from 'react-native';
-import { colors, radius, spacing, type } from '../theme';
+import { fontSize, radius, spacing, type, type Palette } from '../theme';
+import { useThemedStyles } from '../useThemeColors';
+import { useLayout } from '../components/layout';
 import {
   BloodBadge,
   ChipRow,
   EmptyState,
-  Field,
   InfoBanner,
   PrimaryButton,
   SecondaryButton,
   SectionTitle,
+  SwitchRow,
 } from '../components/ui';
 import { ScreenHeader, formatDate, formatDateTime } from '../components/cards';
-import { useApp } from '../state/AppContext';
+import { useAppActions, useAppSelector } from '../state/AppContext';
 import {
   BLOOD_GROUPS,
   compatibleDonorGroups,
   isEligible,
   nextEligibleDate,
 } from '../domain/matching';
-import type { Availability, BloodGroup, Role } from '../domain/types';
+import type { AppNotification, BloodGroup } from '../domain/types';
 
-type Props = { navigation: any; route: any };
+import type { RootScreenProps, TabScreenProps } from '../navigation/types';
+
+export { SettingsScreen } from './SettingsScreen';
 
 export function HistoryScreen() {
-  const { state } = useApp();
+  const styles = useThemedStyles(makeStyles);
+  const layout = useLayout();
+  // RC-011: narrow slice subscriptions (rerender only on slice change).
+  const userSlice = useAppSelector(s => s.state.user);
+  const donationsSlice = useAppSelector(s => s.state.donations);
+  const ownLastDonationDateSlice = useAppSelector(
+    s => s.state.ownLastDonationDate,
+  );
+  const settingsSlice = useAppSelector(s => s.state.settings);
+  const requestsSlice = useAppSelector(s => s.state.requests);
+  const state = {
+    user: userSlice,
+    donations: donationsSlice,
+    ownLastDonationDate: ownLastDonationDateSlice,
+    settings: settingsSlice,
+    requests: requestsSlice,
+  };
   const userId = state.user?.id ?? 'demo-user';
   const mine = state.donations.filter(d => d.donorId === userId);
   const eligible = isEligible(
@@ -48,12 +68,8 @@ export function HistoryScreen() {
   );
 
   return (
-    <ScrollView
-      style={{ backgroundColor: colors.paper }}
-      contentContainerStyle={styles.page}
-    >
+    <ScrollView style={layout.paper} contentContainerStyle={styles.page}>
       <ScreenHeader
-        eyebrow="Donation history"
         title="History"
         subtitle="Your donations, eligibility and completed requests in this demo."
       />
@@ -81,7 +97,7 @@ export function HistoryScreen() {
         mine.map(record => (
           <View key={record.id} style={styles.historyRow}>
             <BloodBadge group={record.bloodGroup} />
-            <View style={{ flex: 1 }}>
+            <View style={layout.flex1}>
               <Text style={styles.historyDate}>{formatDate(record.date)}</Text>
               <Text style={styles.muted}>
                 {record.units} unit · {record.hospital}
@@ -100,7 +116,7 @@ export function HistoryScreen() {
         completedRequests.map(req => (
           <View key={req.id} style={styles.historyRow}>
             <BloodBadge group={req.bloodGroup} />
-            <View style={{ flex: 1 }}>
+            <View style={layout.flex1}>
               <Text style={styles.historyDate}>
                 {req.unitsNeeded} unit(s) for {req.patientCode}
               </Text>
@@ -115,63 +131,86 @@ export function HistoryScreen() {
   );
 }
 
-export function ProfileScreen({ navigation }: Props) {
-  const { state, signOut } = useApp();
+export function ProfileScreen({ navigation }: TabScreenProps<'Profile'>) {
+  const styles = useThemedStyles(makeStyles);
+  const layout = useLayout();
+  // RC-011: narrow slice subscriptions (rerender only on slice change).
+  const userSlice = useAppSelector(s => s.state.user);
+  const state = { user: userSlice };
+  const { signOut } = useAppActions();
+  const [signingOut, setSigningOut] = useState(false);
   const user = state.user;
-  const parent = navigation.getParent();
   if (!user) {
     return null;
   }
   return (
-    <ScrollView
-      style={{ backgroundColor: colors.paper }}
-      contentContainerStyle={styles.page}
-    >
+    <ScrollView style={layout.paper} contentContainerStyle={styles.page}>
       <ScreenHeader
-        eyebrow="Profile"
         title={user.name}
         subtitle={`${user.email} · ${user.area}, ${user.city}`}
       />
       <View style={styles.profileCard}>
-        <BloodBadge group={user.bloodGroup} large />
-        <View style={{ flex: 1 }}>
+        {user.role !== 'requester' ? (
+          <BloodBadge group={user.bloodGroup} large />
+        ) : null}
+        <View style={layout.flex1}>
           <Text style={styles.profileLine}>
             Role: {user.role === 'both' ? 'Donor & requester' : user.role}
           </Text>
-          <Text style={styles.profileLine}>
-            Availability: {user.availability}
-          </Text>
+          {user.role !== 'requester' ? (
+            <Text style={styles.profileLine}>
+              Availability: {user.availability}
+            </Text>
+          ) : null}
           <Text style={styles.profileLine}>
             Phone: {user.phone} (demo, never public)
           </Text>
         </View>
       </View>
-      <View style={{ gap: 12, marginTop: spacing.lg }}>
+      <View style={layout.actionStack}>
         <PrimaryButton
           label="Settings & cooldown"
-          onPress={() => parent?.navigate('Settings')}
+          onPress={() => navigation.navigate('Settings')}
         />
         <SecondaryButton
           label="Notifications"
-          onPress={() => parent?.navigate('Notifications')}
+          onPress={() => navigation.navigate('Notifications')}
         />
         <SecondaryButton
           label="Compatibility chart"
-          onPress={() => parent?.navigate('CompatibilityChart')}
+          onPress={() => navigation.navigate('CompatibilityChart')}
         />
         <SecondaryButton
           label="About & safety"
-          onPress={() => parent?.navigate('AboutSafety')}
+          onPress={() => navigation.navigate('AboutSafety')}
         />
         <SecondaryButton
           label="Sign out"
           danger
-          onPress={() =>
-            Alert.alert('Sign out?', 'Demo data stays on this device.', [
-              { text: 'Stay signed in', style: 'cancel' },
-              { text: 'Sign out', style: 'destructive', onPress: signOut },
-            ])
-          }
+          disabled={signingOut}
+          onPress={() => {
+            if (signingOut) {
+              return;
+            }
+            Alert.alert(
+              'Sign out?',
+              'Your profile, requests, patient details and notifications ' +
+                'entered on this device will be cleared, and fresh demo ' +
+                'data restored, so the next person signing in cannot see ' +
+                'them. This cannot be undone.',
+              [
+                { text: 'Stay signed in', style: 'cancel' },
+                {
+                  text: 'Sign out',
+                  style: 'destructive',
+                  onPress: () => {
+                    setSigningOut(true);
+                    signOut();
+                  },
+                },
+              ],
+            );
+          }}
         />
       </View>
       <Text style={styles.footnote}>
@@ -182,219 +221,102 @@ export function ProfileScreen({ navigation }: Props) {
   );
 }
 
-export function SettingsScreen() {
-  const { state, updateUser, setCooldown, resetDemo } = useApp();
-  const user = state.user;
-  const [name, setName] = useState(user?.name ?? '');
-  const [phone, setPhone] = useState(user?.phone ?? '');
-  const [city, setCity] = useState(user?.city ?? '');
-  const [area, setArea] = useState(user?.area ?? '');
-  const [role, setRole] = useState<Role>(user?.role ?? 'both');
-  const [bloodGroup, setBloodGroup] = useState<BloodGroup>(
-    user?.bloodGroup ?? 'B+',
-  );
-  const [availability, setAvailability] = useState<Availability>(
-    user?.availability ?? 'now',
-  );
-  const [cooldown, setCooldownText] = useState(
-    String(state.settings.cooldownDays),
-  );
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    setCooldownText(String(state.settings.cooldownDays));
-  }, [state.settings.cooldownDays]);
-
-  const save = () => {
-    const days = Number.parseInt(cooldown, 10);
-    if (!name.trim() || !city.trim() || !area.trim()) {
-      setError('Name, city and area are required.');
-      return;
-    }
-    if (!Number.isInteger(days) || days < 1 || days > 365) {
-      setError('Cooldown must be between 1 and 365 days.');
-      return;
-    }
-    setError('');
-    updateUser({
-      name: name.trim(),
-      phone: phone.trim(),
-      city: city.trim(),
-      area: area.trim(),
-      role,
-      bloodGroup,
-      availability,
-    });
-    setCooldown(days);
-    Alert.alert(
-      'Saved',
-      'Profile and matching settings updated on this device.',
-    );
-  };
-
+function NotificationRowBase({
+  item,
+  onOpenRequest,
+}: {
+  item: AppNotification;
+  onOpenRequest: (requestId: string) => void;
+}) {
+  const styles = useThemedStyles(makeStyles);
+  const layout = useLayout();
   return (
-    <ScrollView
-      style={{ backgroundColor: colors.paper }}
-      contentContainerStyle={styles.page}
-      keyboardShouldPersistTaps="handled"
+    <View
+      style={[styles.notificationRow, !item.read && styles.notificationUnread]}
     >
-      <ScreenHeader
-        eyebrow="Settings"
-        title="Profile & matching"
-        subtitle="Stored locally on this device only."
-      />
-      <Field label="Full name" value={name} onChangeText={setName} />
-      <Field
-        label="Mobile number (never public)"
-        value={phone}
-        onChangeText={setPhone}
-        keyboardType="phone-pad"
-      />
-      <Field label="City" value={city} onChangeText={setCity} />
-      <Field label="Area" value={area} onChangeText={setArea} />
-      <ChipRow
-        label="Role"
-        value={role}
-        onChange={setRole}
-        options={[
-          { value: 'both', label: 'Donor & requester' },
-          { value: 'donor', label: 'Donor' },
-          { value: 'requester', label: 'Requester' },
-        ]}
-      />
-      <ChipRow
-        label="My blood group"
-        value={bloodGroup}
-        onChange={setBloodGroup}
-        options={BLOOD_GROUPS.map(g => ({ value: g, label: g }))}
-      />
-      <ChipRow
-        label="Availability"
-        value={availability}
-        onChange={setAvailability}
-        options={[
-          { value: 'now', label: 'Available now' },
-          { value: 'today', label: 'Available today' },
-          { value: 'recent', label: 'Recently active' },
-          { value: 'unavailable', label: 'Unavailable' },
-        ]}
-      />
-      <Field
-        label="Donation cooldown (days)"
-        value={cooldown}
-        onChangeText={setCooldownText}
-        keyboardType="number-pad"
-        placeholder="90"
-      />
-      <Text style={styles.muted}>
-        Proposal default is 90 days. Guidance varies by authority, so the MVP
-        keeps this configurable instead of hard-coding a medical rule.
+      <Text style={styles.notificationTitle}>
+        {item.title}
+        {!item.read ? '  ·  Unread' : ''}
       </Text>
-      {error ? <Text style={styles.error}>{error}</Text> : null}
-      <View style={{ marginTop: spacing.md }}>
-        <PrimaryButton label="Save settings" onPress={save} />
-      </View>
-
-      <SectionTitle>Demo data</SectionTitle>
-      <Text style={styles.muted}>
-        Reset restores the seeded fictional donors and requests with fresh
-        relative dates, so the viva demo never goes stale.
+      <Text style={styles.muted}>{item.body}</Text>
+      <Text style={styles.notificationTime}>
+        {formatDateTime(item.createdAt)}
       </Text>
-      <View style={{ marginTop: spacing.md }}>
-        <SecondaryButton
-          label="Reset demo data"
-          danger
-          onPress={() =>
-            Alert.alert(
-              'Reset demo data?',
-              'Requests and responses created in this demo will be replaced by the original seed.',
-              [
-                { text: 'Keep my data', style: 'cancel' },
-                {
-                  text: 'Reset',
-                  style: 'destructive',
-                  onPress: () => {
-                    resetDemo();
-                    Alert.alert(
-                      'Demo reset',
-                      'Seeded donors and requests restored.',
-                    );
-                  },
-                },
-              ],
-            )
-          }
-        />
-      </View>
-    </ScrollView>
+      {item.requestId ? (
+        <View style={layout.marginTopSm}>
+          <SecondaryButton
+            label="Open request"
+            onPress={() => {
+              if (item.requestId) {
+                onOpenRequest(item.requestId);
+              }
+            }}
+          />
+        </View>
+      ) : null}
+    </View>
   );
 }
 
-export function NotificationsScreen({ navigation }: Props) {
-  const { state, markNotificationsRead } = useApp();
+const NotificationRow = React.memo(NotificationRowBase);
+
+export function NotificationsScreen({
+  navigation,
+}: RootScreenProps<'Notifications'>) {
+  const styles = useThemedStyles(makeStyles);
+  const layout = useLayout();
+  // RC-011: narrow slice subscriptions (rerender only on slice change).
+  const notificationsSlice = useAppSelector(s => s.state.notifications);
+  const state = { notifications: notificationsSlice };
+  const { markNotificationsRead } = useAppActions();
   useEffect(() => {
+    // markNotificationsRead is stable (RB-014), so this runs once.
     const timer = setTimeout(markNotificationsRead, 1200);
     return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [markNotificationsRead]);
+
+  const openRequest = useCallback(
+    (requestId: string) => navigation.navigate('RequestDetails', { requestId }),
+    [navigation],
+  );
+  const renderNotification = useCallback(
+    ({ item }: { item: AppNotification }) => (
+      <NotificationRow item={item} onOpenRequest={openRequest} />
+    ),
+    [openRequest],
+  );
 
   return (
-    <ScrollView
-      style={{ backgroundColor: colors.paper }}
+    <FlatList
+      style={layout.paper}
       contentContainerStyle={styles.page}
-    >
-      <ScreenHeader
-        eyebrow="Simulated notifications"
-        title="Notifications"
-        subtitle="In production these arrive as push notifications. Here they are generated in-app by request events."
-      />
-      {state.notifications.length === 0 ? (
+      data={state.notifications}
+      keyExtractor={item => item.id}
+      renderItem={renderNotification}
+      ListHeaderComponent={
+        <ScreenHeader
+          eyebrow="Simulated notifications"
+          title="Notifications"
+          subtitle="In production these arrive as push notifications. Here they are generated in-app by request events."
+        />
+      }
+      ListEmptyComponent={
         <EmptyState
           title="No notifications"
           body="Request events will appear here."
         />
-      ) : (
-        state.notifications.map(item => (
-          <View
-            key={item.id}
-            style={[
-              styles.notificationRow,
-              !item.read && styles.notificationUnread,
-            ]}
-          >
-            <Text style={styles.notificationTitle}>{item.title}</Text>
-            <Text style={styles.muted}>{item.body}</Text>
-            <Text style={styles.notificationTime}>
-              {formatDateTime(item.createdAt)}
-            </Text>
-            {item.requestId ? (
-              <View style={{ marginTop: 10 }}>
-                <SecondaryButton
-                  label="Open request"
-                  onPress={() =>
-                    navigation.navigate('RequestDetails', {
-                      requestId: item.requestId,
-                    })
-                  }
-                />
-              </View>
-            ) : null}
-          </View>
-        ))
-      )}
-    </ScrollView>
+      }
+    />
   );
 }
 
 export function CompatibilityChartScreen() {
+  const styles = useThemedStyles(makeStyles);
+  const layout = useLayout();
   const [patient, setPatient] = useState<BloodGroup>('B+');
   return (
-    <ScrollView
-      style={{ backgroundColor: colors.paper }}
-      contentContainerStyle={styles.page}
-    >
+    <ScrollView style={layout.paper} contentContainerStyle={styles.page}>
       <ScreenHeader
-        eyebrow="Red-cell compatibility"
         title="Who can donate to whom?"
         subtitle="Pick the patient's group. Exact matches are preferred; universal O- donors are preserved for O patients where possible."
       />
@@ -442,14 +364,12 @@ export function CompatibilityChartScreen() {
 }
 
 export function AboutSafetyScreen() {
+  const styles = useThemedStyles(makeStyles);
+  const layout = useLayout();
   const [understood, setUnderstood] = useState(false);
   return (
-    <ScrollView
-      style={{ backgroundColor: colors.paper }}
-      contentContainerStyle={styles.page}
-    >
+    <ScrollView style={layout.paper} contentContainerStyle={styles.page}>
       <ScreenHeader
-        eyebrow="About & safety"
         title="BloodBridge"
         subtitle="Smart Emergency Blood Matching — semester MVP."
       />
@@ -459,7 +379,8 @@ export function AboutSafetyScreen() {
       />
       <SectionTitle>How it protects people</SectionTitle>
       <Text style={styles.bodyText}>
-        • Donor phone numbers stay hidden until that donor accepts a request.
+        • Donor phone numbers stay hidden until that donor accepts a request,
+        and are hidden again when it closes.
         {'\n'}• Donation is voluntary and unpaid. Paid blood is not supported.
         {'\n'}• Patient details are limited to what coordination requires.{'\n'}
         • Donors control availability and can decline any request.{'\n'}• In a
@@ -474,16 +395,12 @@ export function AboutSafetyScreen() {
         verified accounts, a secure backend, hospital partnerships and medical
         governance.
       </Text>
-      <View style={styles.switchRow}>
-        <Text style={styles.switchLabel}>
-          I understand this is a demo matching aid
-        </Text>
-        <Switch
-          accessibilityLabel="I understand this is a demo matching aid"
+      <View style={styles.switchCard}>
+        <SwitchRow
+          label="I understand this is a demo matching aid"
+          title="I understand this is a demo matching aid"
           value={understood}
           onValueChange={setUnderstood}
-          trackColor={{ false: colors.border, true: colors.success }}
-          thumbColor={colors.white}
         />
       </View>
       {understood ? (
@@ -495,8 +412,9 @@ export function AboutSafetyScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  page: { padding: spacing.lg, paddingBottom: 44, flexGrow: 1 },
+function makeStyles(colors: Palette) {
+  return StyleSheet.create({
+  page: { padding: spacing.lg, paddingBottom: spacing.xxl, flexGrow: 1 },
   muted: { ...type.body, color: colors.muted },
   bodyText: { ...type.body, color: colors.ink },
   footnote: {
@@ -505,29 +423,35 @@ const styles = StyleSheet.create({
     marginTop: spacing.lg,
     textAlign: 'center',
   },
-  error: { color: colors.danger, fontWeight: '700', marginTop: spacing.sm },
   eligibilityPanel: {
     backgroundColor: colors.successSoft,
     borderRadius: radius.lg,
     padding: spacing.md,
   },
-  eligibilityTitle: { fontSize: 18, fontWeight: '800', color: colors.ink },
-  eligibilityBody: { ...type.small, color: colors.muted, marginTop: 4 },
+  eligibilityTitle: {
+    fontSize: fontSize.xxl,
+    fontWeight: '800',
+    color: colors.ink,
+  },
+  eligibilityBody: {
+    ...type.small,
+    color: colors.muted,
+    marginTop: spacing.xxs,
+  },
+  // Sand ledger tint for past records (BB-036).
   historyRow: {
     flexDirection: 'row',
-    gap: 12,
+    gap: spacing.sm,
     alignItems: 'center',
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
+    backgroundColor: colors.sand,
     borderRadius: radius.md,
     padding: spacing.md,
     marginBottom: spacing.sm,
   },
-  historyDate: { fontSize: 16, fontWeight: '800', color: colors.ink },
+  historyDate: { fontSize: fontSize.lg, fontWeight: '800', color: colors.ink },
   profileCard: {
     flexDirection: 'row',
-    gap: 16,
+    gap: spacing.md,
     alignItems: 'center',
     backgroundColor: colors.surface,
     borderWidth: 1,
@@ -535,7 +459,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     padding: spacing.md,
   },
-  profileLine: { ...type.body, color: colors.ink, marginTop: 2 },
+  profileLine: { ...type.body, color: colors.ink, marginTop: spacing.hairline },
   notificationRow: {
     backgroundColor: colors.surface,
     borderWidth: 1,
@@ -544,17 +468,21 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     marginBottom: spacing.sm,
   },
-  notificationUnread: { borderLeftWidth: 5, borderLeftColor: colors.primary },
+  notificationUnread: {
+    backgroundColor: colors.primarySoft,
+    borderLeftWidth: 5,
+    borderLeftColor: colors.primaryText,
+  },
   notificationTitle: {
-    fontSize: 16.5,
+    fontSize: fontSize.rowTitle,
     fontWeight: '800',
     color: colors.ink,
-    marginBottom: 4,
+    marginBottom: spacing.xxs,
   },
   notificationTime: {
     ...type.caption,
     color: colors.muted,
-    marginTop: 6,
+    marginTop: spacing.xs,
     fontWeight: '700',
   },
   chartCard: {
@@ -563,29 +491,30 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     marginBottom: spacing.md,
   },
-  chartTitle: { fontSize: 17, fontWeight: '800', color: colors.primaryDark },
+  chartTitle: {
+    fontSize: fontSize.xl,
+    fontWeight: '800',
+    color: colors.primaryDark,
+  },
   chartBadges: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 10,
+    gap: spacing.sm,
     marginVertical: spacing.md,
   },
   chartRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: spacing.sm,
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.md,
-    padding: 10,
+    padding: spacing.sm,
     marginBottom: spacing.sm,
   },
   chartRowText: { ...type.body, color: colors.ink, flex: 1 },
-  switchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
+  switchCard: {
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
@@ -593,11 +522,11 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     marginTop: spacing.lg,
   },
-  switchLabel: { flex: 1, fontSize: 16, fontWeight: '700', color: colors.ink },
   thanks: {
     ...type.body,
-    color: colors.success,
+    color: colors.successText,
     fontWeight: '700',
     marginTop: spacing.md,
   },
-});
+  });
+}

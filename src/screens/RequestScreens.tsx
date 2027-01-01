@@ -1,17 +1,19 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   Alert,
-  Linking,
+  FlatList,
   ScrollView,
+  SectionList,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import { colors, radius, spacing, type } from '../theme';
+import { fontSize, radius, spacing, type, type Palette } from '../theme';
+import { useThemeColors, useThemedStyles } from '../useThemeColors';
+import { useLayout } from '../components/layout';
 import {
   ChipRow,
   EmptyState,
-  Icon,
   PrimaryButton,
   SecondaryButton,
   SectionTitle,
@@ -20,102 +22,162 @@ import {
 } from '../components/ui';
 import {
   DonorRow,
+  PressablePhone,
   PrivacyNote,
   RequestCard,
   ScreenHeader,
-  formatDateTime,
+  formatNeededBy,
 } from '../components/cards';
-import { useApp } from '../state/AppContext';
-import { canRevealContact, countUnits } from '../domain/lifecycle';
-import type { RequestStatus } from '../domain/types';
+import { useAppActions, useAppSelector } from '../state/AppContext';
+import {
+  actionablePendingResponses,
+  canRevealContact,
+  countUnits,
+} from '../domain/lifecycle';
+import type {
+  BloodRequest,
+  Donor,
+  RequestResponse,
+  RequestStatus,
+} from '../domain/types';
 
-type Props = { navigation: any; route: any };
+import type { RootScreenProps, TabScreenProps } from '../navigation/types';
 
 type Filter = 'all' | 'active' | 'fulfilled' | 'closed';
 
-export function RequestsScreen({ navigation }: Props) {
-  const { state } = useApp();
+export function RequestsScreen({ navigation }: TabScreenProps<'Requests'>) {
+  const styles = useThemedStyles(makeStyles);
+  const layout = useLayout();
+  // RC-011: narrow slice subscriptions (rerender only on slice change).
+  const requestsSlice = useAppSelector(s => s.state.requests);
+  const userSlice = useAppSelector(s => s.state.user);
+  const responsesSlice = useAppSelector(s => s.state.responses);
+  const state = {
+    requests: requestsSlice,
+    user: userSlice,
+    responses: responsesSlice,
+  };
   const [filter, setFilter] = useState<Filter>('all');
-  const parent = navigation.getParent();
 
-  const mine = state.requests.filter(r => r.requesterId === state.user?.id);
-  const others = state.requests.filter(r => r.requesterId !== state.user?.id);
-  const apply = (list: typeof mine) =>
-    list.filter(r => {
-      if (filter === 'all') return true;
-      if (filter === 'active')
-        return r.status === 'searching' || r.status === 'accepted';
-      if (filter === 'fulfilled') return r.status === 'fulfilled';
-      return r.status === 'cancelled' || r.status === 'expired';
-    });
+  const sections = useMemo(() => {
+    const apply = (list: BloodRequest[]) =>
+      list.filter(r => {
+        if (filter === 'all') return true;
+        if (filter === 'active')
+          return r.status === 'searching' || r.status === 'accepted';
+        if (filter === 'fulfilled') return r.status === 'fulfilled';
+        return r.status === 'cancelled' || r.status === 'expired';
+      });
+    return [
+      {
+        title: 'My requests',
+        data: apply(
+          state.requests.filter(r => r.requesterId === state.user?.id),
+        ),
+      },
+      {
+        title: 'Nearby needs from others (demo)',
+        data: apply(
+          state.requests.filter(r => r.requesterId !== state.user?.id),
+        ),
+      },
+    ];
+  }, [state.requests, state.user?.id, filter]);
+
+  const openRequest = useCallback(
+    (requestId: string) => navigation.navigate('RequestDetails', { requestId }),
+    [navigation],
+  );
+  const responses = state.responses;
+  const renderRequest = useCallback(
+    ({ item }: { item: BloodRequest }) => {
+      const units = countUnits(responses.filter(r => r.requestId === item.id));
+      return (
+        <RequestCard
+          request={item}
+          fulfilled={units.fulfilled}
+          accepted={units.accepted}
+          onPressRequest={openRequest}
+        />
+      );
+    },
+    [responses, openRequest],
+  );
 
   return (
-    <ScrollView
-      style={{ backgroundColor: colors.paper }}
+    <SectionList
+      style={layout.paper}
       contentContainerStyle={styles.page}
-    >
-      <ScreenHeader
-        eyebrow="Request tracking"
-        title="Requests"
-        subtitle="Units needed, accepted and donated — tracked until the request is fulfilled or closed."
-      />
-      <ChipRow
-        label="Show"
-        value={filter}
-        onChange={setFilter}
-        options={[
-          { value: 'all', label: 'All' },
-          { value: 'active', label: 'Active' },
-          { value: 'fulfilled', label: 'Fulfilled' },
-          { value: 'closed', label: 'Cancelled / expired' },
-        ]}
-      />
-      <PrimaryButton
-        label="Create emergency request"
-        onPress={() => parent?.navigate('CreateRequest')}
-      />
-      <SectionTitle>My requests</SectionTitle>
-      {apply(mine).length === 0 ? (
-        <EmptyState
-          title="No requests here yet"
-          body="Create an emergency request and BloodBridge will rank the best donors first."
-          actionLabel="Create request"
-          onAction={() => parent?.navigate('CreateRequest')}
-        />
-      ) : (
-        apply(mine).map(req => (
-          <RequestCard
-            key={req.id}
-            request={req}
-            responses={state.responses.filter(r => r.requestId === req.id)}
-            onPress={() =>
-              parent?.navigate('RequestDetails', { requestId: req.id })
-            }
-          />
-        ))
+      sections={sections}
+      keyExtractor={req => req.id}
+      renderItem={renderRequest}
+      renderSectionHeader={({ section }) => (
+        <SectionTitle>{section.title}</SectionTitle>
       )}
-      <SectionTitle>Nearby needs from others (demo)</SectionTitle>
-      {apply(others).length === 0 ? (
-        <Text style={styles.muted}>Nothing in this filter right now.</Text>
-      ) : (
-        apply(others).map(req => (
-          <RequestCard
-            key={req.id}
-            request={req}
-            responses={state.responses.filter(r => r.requestId === req.id)}
-            onPress={() =>
-              parent?.navigate('RequestDetails', { requestId: req.id })
-            }
+      renderSectionFooter={({ section }) =>
+        section.data.length === 0 ? (
+          section.title === 'My requests' ? (
+            <EmptyState
+              title="No requests here yet"
+              body="Create an emergency request and BloodBridge will rank the best donors first."
+              actionLabel="Create request"
+              onAction={() => navigation.navigate('CreateRequest')}
+            />
+          ) : (
+            <Text style={styles.muted}>Nothing in this filter right now.</Text>
+          )
+        ) : null
+      }
+      ListHeaderComponent={
+        <>
+          <ScreenHeader
+            eyebrow="Request tracking"
+            title="Requests"
+            subtitle="Units needed, accepted and donated — tracked until the request is fulfilled or closed."
           />
-        ))
-      )}
-    </ScrollView>
+          <ChipRow
+            label="Show"
+            value={filter}
+            onChange={setFilter}
+            options={[
+              { value: 'all', label: 'All' },
+              { value: 'active', label: 'Active' },
+              { value: 'fulfilled', label: 'Fulfilled' },
+              { value: 'closed', label: 'Cancelled / expired' },
+            ]}
+          />
+          <PrimaryButton
+            label="Create emergency request"
+            onPress={() => navigation.navigate('CreateRequest')}
+          />
+        </>
+      }
+    />
   );
 }
 
-export function RequestDetailsScreen({ navigation, route }: Props) {
-  const { state, respond, markArrived, markDonated, cancelRequest } = useApp();
-  const requestId: string = route.params.requestId;
+export function RequestDetailsScreen({
+  navigation,
+  route,
+}: RootScreenProps<'RequestDetails'>) {
+  const colors = useThemeColors();
+  const styles = useThemedStyles(makeStyles);
+  const layout = useLayout();
+  // RC-011: narrow slice subscriptions (rerender only on slice change).
+  const requestsSlice = useAppSelector(s => s.state.requests);
+  const responsesSlice = useAppSelector(s => s.state.responses);
+  const donorsSlice = useAppSelector(s => s.state.donors);
+  const settingsSlice = useAppSelector(s => s.state.settings);
+  const userSlice = useAppSelector(s => s.state.user);
+  const state = {
+    requests: requestsSlice,
+    responses: responsesSlice,
+    donors: donorsSlice,
+    settings: settingsSlice,
+    user: userSlice,
+  };
+  const { respond, markArrived, markDonated, cancelRequest } = useAppActions();
+  const { requestId } = route.params;
   const request = state.requests.find(r => r.id === requestId);
   const responses = state.responses.filter(r => r.requestId === requestId);
 
@@ -123,6 +185,7 @@ export function RequestDetailsScreen({ navigation, route }: Props) {
     () => new Map(state.donors.map(d => [d.id, d])),
     [state.donors],
   );
+  const [processing, setProcessing] = useState<string | null>(null);
 
   if (!request) {
     return (
@@ -148,16 +211,19 @@ export function RequestDetailsScreen({ navigation, route }: Props) {
         {
           text: 'Cancel request',
           style: 'destructive',
-          onPress: () => cancelRequest(requestId),
+          onPress: () => {
+            if (processing) {
+              return;
+            }
+            setProcessing('cancel');
+            cancelRequest(requestId);
+          },
         },
       ],
     );
 
   return (
-    <ScrollView
-      style={{ backgroundColor: colors.paper }}
-      contentContainerStyle={styles.page}
-    >
+    <ScrollView style={layout.paper} contentContainerStyle={styles.page}>
       <ScreenHeader
         eyebrow={`${request.urgency} · ${request.patientCode}`}
         title={`${request.unitsNeeded} unit${
@@ -180,7 +246,7 @@ export function RequestDetailsScreen({ navigation, route }: Props) {
           <Text style={styles.unitLabel}>Accepted</Text>
         </View>
         <View style={styles.unitStat}>
-          <Text style={[styles.unitValue, { color: colors.success }]}>
+          <Text style={[styles.unitValue, { color: colors.successText }]}>
             {units.fulfilled}
           </Text>
           <Text style={styles.unitLabel}>Donated</Text>
@@ -188,7 +254,7 @@ export function RequestDetailsScreen({ navigation, route }: Props) {
       </View>
 
       <Text style={styles.detailLine}>
-        Needed by {formatDateTime(request.requiredBy)}
+        Needed by {formatNeededBy(request.requiredBy)}
       </Text>
       <Text style={styles.detailLine}>
         Contact person: {request.contactPerson}
@@ -215,7 +281,7 @@ export function RequestDetailsScreen({ navigation, route }: Props) {
             if (!donor) {
               return null;
             }
-            const revealed = canRevealContact(response);
+            const revealed = canRevealContact(response, request);
             return (
               <DonorRow
                 key={response.id}
@@ -228,7 +294,7 @@ export function RequestDetailsScreen({ navigation, route }: Props) {
                   })
                 }
                 footer={
-                  <View style={{ marginTop: spacing.sm }}>
+                  <View style={layout.marginTopSm}>
                     <Text style={styles.responseStatus}>
                       Match {response.matchScore} ·{' '}
                       {response.status === 'pending'
@@ -239,54 +305,94 @@ export function RequestDetailsScreen({ navigation, route }: Props) {
                         ? 'Arrived at hospital'
                         : response.status === 'donated'
                         ? 'Donated'
+                        : response.status === 'closed'
+                        ? 'Closed — request ended'
                         : 'Declined'}
                     </Text>
                     {revealed ? (
                       <PressablePhone phone={donor.phone} name={donor.name} />
                     ) : (
                       <Text style={styles.hiddenPhone}>
-                        Phone hidden until this donor accepts
+                        {open
+                          ? 'Phone hidden until this donor accepts'
+                          : 'Phone hidden — this request is closed'}
                       </Text>
                     )}
                     {open && response.status === 'pending' ? (
                       <View style={styles.actionRow}>
-                        <View style={{ flex: 1 }}>
+                        <View style={layout.flex1}>
                           <PrimaryButton
                             label="Simulate accept"
                             tone="success"
+                            disabled={processing !== null}
+                            loading={processing === donor.id}
                             onPress={() => {
-                              if (!respond(requestId, donor.id, true)) {
+                              if (processing) {
+                                return;
+                              }
+                              setProcessing(donor.id);
+                              const result = respond(requestId, donor.id, true);
+                              setProcessing(null);
+                              if (!result.ok) {
                                 Alert.alert(
-                                  'Units already covered',
-                                  'Enough donors have accepted.',
+                                  'Donor cannot accept',
+                                  result.reason === 'units_fulfilled'
+                                    ? 'Enough donors have already accepted for the units needed.'
+                                    : result.reason === 'already_committed'
+                                    ? 'This donor is already committed to another open request.'
+                                    : 'This response can no longer be changed.',
                                 );
                               }
                             }}
                           />
                         </View>
-                        <View style={{ flex: 1 }}>
+                        <View style={layout.flex1}>
                           <SecondaryButton
                             label="Simulate decline"
                             danger
-                            onPress={() => respond(requestId, donor.id, false)}
+                            disabled={processing !== null}
+                            onPress={() => {
+                              if (processing) {
+                                return;
+                              }
+                              setProcessing(donor.id);
+                              respond(requestId, donor.id, false);
+                              setProcessing(null);
+                            }}
                           />
                         </View>
                       </View>
                     ) : null}
                     {open && response.status === 'accepted' ? (
-                      <View style={{ marginTop: 10 }}>
+                      <View style={layout.marginTopSm}>
                         <PrimaryButton
                           label="Mark donor arrived"
-                          onPress={() => markArrived(requestId, donor.id)}
+                          disabled={processing !== null}
+                          loading={processing === donor.id}
+                          onPress={() => {
+                            if (processing) {
+                              return;
+                            }
+                            setProcessing(donor.id);
+                            markArrived(requestId, donor.id);
+                          }}
                         />
                       </View>
                     ) : null}
                     {open && response.status === 'arrived' ? (
-                      <View style={{ marginTop: 10 }}>
+                      <View style={layout.marginTopSm}>
                         <PrimaryButton
                           label="Mark donated"
                           tone="success"
-                          onPress={() => markDonated(requestId, donor.id)}
+                          disabled={processing !== null}
+                          loading={processing === donor.id}
+                          onPress={() => {
+                            if (processing) {
+                              return;
+                            }
+                            setProcessing(donor.id);
+                            markDonated(requestId, donor.id);
+                          }}
                         />
                       </View>
                     ) : null}
@@ -297,7 +403,7 @@ export function RequestDetailsScreen({ navigation, route }: Props) {
           })
       )}
 
-      <View style={{ gap: 12, marginTop: spacing.lg }}>
+      <View style={layout.actionStack}>
         {open ? (
           <PrimaryButton
             label="View smart matches"
@@ -308,6 +414,7 @@ export function RequestDetailsScreen({ navigation, route }: Props) {
           <SecondaryButton
             label="Cancel request"
             danger
+            disabled={processing !== null}
             onPress={confirmCancel}
           />
         ) : null}
@@ -321,116 +428,193 @@ export function RequestDetailsScreen({ navigation, route }: Props) {
   );
 }
 
-function PressablePhone({ phone, name }: { phone: string; name: string }) {
+/**
+ * One incoming-request card (BB-035): memoised row for the FlatList.
+ */
+function IncomingRowBase({
+  response,
+  request,
+  donor,
+  anyProcessing,
+  isProcessingThis,
+  onAnswer,
+  onOpenRequest,
+}: {
+  response: RequestResponse;
+  request: BloodRequest;
+  donor: Donor;
+  anyProcessing: boolean;
+  isProcessingThis: boolean;
+  onAnswer: (response: RequestResponse, accept: boolean) => void;
+  onOpenRequest: (requestId: string) => void;
+}) {
+  const styles = useThemedStyles(makeStyles);
+  const layout = useLayout();
+  const actionable =
+    request.status === 'searching' || request.status === 'accepted';
   return (
-    <Text
-      accessibilityRole="button"
-      accessibilityLabel={`Call ${name} on ${phone}`}
-      onPress={() =>
-        Linking.openURL(`tel:${phone.replace(/-/g, '')}`).catch(() => {})
-      }
-      style={styles.phone}
-    >
-      <Icon name="phone" size={16} color={colors.success} /> {phone} (demo
-      number)
-    </Text>
+    <View style={styles.incomingCard}>
+      <Text style={styles.incomingTitle}>
+        {donor.name} ({donor.bloodGroup}) was notified
+      </Text>
+      <Text style={styles.muted}>
+        {request.unitsNeeded} unit(s) of {request.bloodGroup} ·{' '}
+        {request.hospital}, {request.area} · needed by{' '}
+        {formatNeededBy(request.requiredBy)} · match {response.matchScore}
+      </Text>
+      <View style={styles.actionRow}>
+        <View style={layout.flex1}>
+          <PrimaryButton
+            label="Accept as donor"
+            tone="success"
+            disabled={!actionable || anyProcessing}
+            loading={isProcessingThis}
+            onPress={() => onAnswer(response, true)}
+          />
+        </View>
+        <View style={layout.flex1}>
+          <SecondaryButton
+            label="Decline"
+            danger
+            disabled={!actionable || anyProcessing}
+            onPress={() => onAnswer(response, false)}
+          />
+        </View>
+      </View>
+      <View style={layout.marginTopSm}>
+        <SecondaryButton
+          label="Open request"
+          onPress={() => onOpenRequest(request.id)}
+        />
+      </View>
+    </View>
   );
 }
 
-export function IncomingRequestsScreen({ navigation }: Props) {
-  const { state, respond } = useApp();
-  const pending = state.responses.filter(r => r.status === 'pending');
-  const requestById = new Map(state.requests.map(r => [r.id, r]));
-  const donorById = new Map(state.donors.map(d => [d.id, d]));
+const IncomingRow = React.memo(IncomingRowBase);
+
+export function IncomingRequestsScreen({
+  navigation,
+}: RootScreenProps<'IncomingRequests'>) {
+  const styles = useThemedStyles(makeStyles);
+  const layout = useLayout();
+  // RC-011: narrow slice subscriptions (rerender only on slice change).
+  const requestsSlice = useAppSelector(s => s.state.requests);
+  const responsesSlice = useAppSelector(s => s.state.responses);
+  const donorsSlice = useAppSelector(s => s.state.donors);
+  const state = {
+    requests: requestsSlice,
+    responses: responsesSlice,
+    donors: donorsSlice,
+  };
+  const { respond } = useAppActions();
+  const [processing, setProcessing] = useState<string | null>(null);
+  const pending = useMemo(
+    () => actionablePendingResponses(state.responses, state.requests),
+    [state.responses, state.requests],
+  );
+  const requestById = useMemo(
+    () => new Map(state.requests.map(r => [r.id, r])),
+    [state.requests],
+  );
+  const donorById = useMemo(
+    () => new Map(state.donors.map(d => [d.id, d])),
+    [state.donors],
+  );
+
+  const answer = useCallback(
+    (response: RequestResponse, accept: boolean) => {
+      const request = requestById.get(response.requestId);
+      const donor = donorById.get(response.donorId);
+      if (!request || !donor || processing) {
+        return;
+      }
+      const actionable =
+        request.status === 'searching' || request.status === 'accepted';
+      if (!actionable) {
+        return;
+      }
+      setProcessing(response.id);
+      const result = respond(request.id, donor.id, accept);
+      setProcessing(null);
+      if (accept && !result.ok) {
+        Alert.alert(
+          'Donor cannot accept',
+          result.reason === 'units_fulfilled'
+            ? 'Enough donors have already accepted for the units needed.'
+            : result.reason === 'already_committed'
+            ? 'This donor is already committed to another open request.'
+            : 'This response can no longer be changed.',
+        );
+      } else if (accept) {
+        Alert.alert(
+          'Accepted',
+          'Your phone number is now visible to the requester on the request details.',
+        );
+      }
+    },
+    [requestById, donorById, processing, respond],
+  );
+  const openRequest = useCallback(
+    (requestId: string) => navigation.navigate('RequestDetails', { requestId }),
+    [navigation],
+  );
+  const renderIncoming = useCallback(
+    ({ item }: { item: RequestResponse }) => {
+      const request = requestById.get(item.requestId);
+      const donor = donorById.get(item.donorId);
+      if (!request || !donor) {
+        return null;
+      }
+      return (
+        <IncomingRow
+          response={item}
+          request={request}
+          donor={donor}
+          anyProcessing={processing !== null}
+          isProcessingThis={processing === item.id}
+          onAnswer={answer}
+          onOpenRequest={openRequest}
+        />
+      );
+    },
+    [requestById, donorById, processing, answer, openRequest],
+  );
 
   return (
-    <ScrollView
-      style={{ backgroundColor: colors.paper }}
+    <FlatList
+      style={layout.paper}
       contentContainerStyle={styles.page}
-    >
-      <ScreenHeader
-        eyebrow="Donor mode (simulation)"
-        title="Incoming requests"
-        subtitle="For the viva: switch roles here and answer as the notified donor. In production each donor answers on their own phone."
-      />
-      {pending.length === 0 ? (
+      data={pending}
+      keyExtractor={response => response.id}
+      renderItem={renderIncoming}
+      ListHeaderComponent={
+        <ScreenHeader
+          eyebrow="Donor mode (simulation)"
+          title="Incoming requests"
+          subtitle="For the viva: switch roles here and answer as the notified donor. In production each donor answers on their own phone."
+        />
+      }
+      ListEmptyComponent={
         <EmptyState
           title="No pending donor responses"
           body="Create a request first — the top-ranked donors will appear here as notified."
           actionLabel="Create emergency request"
           onAction={() => navigation.navigate('CreateRequest')}
         />
-      ) : (
-        pending.map(response => {
-          const request = requestById.get(response.requestId);
-          const donor = donorById.get(response.donorId);
-          if (!request || !donor) {
-            return null;
-          }
-          return (
-            <View key={response.id} style={styles.incomingCard}>
-              <Text style={styles.incomingTitle}>
-                {donor.name} ({donor.bloodGroup}) was notified
-              </Text>
-              <Text style={styles.muted}>
-                {request.unitsNeeded} unit(s) of {request.bloodGroup} ·{' '}
-                {request.hospital}, {request.area} · needed by{' '}
-                {formatDateTime(request.requiredBy)} · match{' '}
-                {response.matchScore}
-              </Text>
-              <View style={styles.actionRow}>
-                <View style={{ flex: 1 }}>
-                  <PrimaryButton
-                    label="Accept as donor"
-                    tone="success"
-                    onPress={() => {
-                      if (!respond(request.id, donor.id, true)) {
-                        Alert.alert(
-                          'Units already covered',
-                          'Enough donors have accepted.',
-                        );
-                      } else {
-                        Alert.alert(
-                          'Accepted',
-                          'Your phone number is now visible to the requester on the request details.',
-                        );
-                      }
-                    }}
-                  />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <SecondaryButton
-                    label="Decline"
-                    danger
-                    onPress={() => respond(request.id, donor.id, false)}
-                  />
-                </View>
-              </View>
-              <View style={{ marginTop: 10 }}>
-                <SecondaryButton
-                  label="Open request"
-                  onPress={() =>
-                    navigation.navigate('RequestDetails', {
-                      requestId: request.id,
-                    })
-                  }
-                />
-              </View>
-            </View>
-          );
-        })
-      )}
-    </ScrollView>
+      }
+    />
   );
 }
 
 export const STATUS_FILTERS: { value: RequestStatus | 'all'; label: string }[] =
   [{ value: 'all', label: 'All' }];
 
-const styles = StyleSheet.create({
-  page: { padding: spacing.lg, paddingBottom: 44, flexGrow: 1 },
+function makeStyles(colors: Palette) {
+  return StyleSheet.create({
+  page: { padding: spacing.lg, paddingBottom: spacing.xxl, flexGrow: 1 },
   muted: { ...type.body, color: colors.muted },
-  badgeRow: { flexDirection: 'row', gap: 8, marginBottom: spacing.md },
+  badgeRow: { flexDirection: 'row', gap: spacing.xs, marginBottom: spacing.md },
   unitPanel: {
     flexDirection: 'row',
     backgroundColor: colors.primaryDark,
@@ -439,49 +623,49 @@ const styles = StyleSheet.create({
     marginBottom: spacing.md,
   },
   unitStat: { flex: 1, alignItems: 'center' },
-  unitValue: { fontSize: 30, fontWeight: '800', color: colors.white },
+  unitValue: {
+    fontSize: fontSize.stat,
+    fontWeight: '800',
+    color: colors.white,
+    fontVariant: ['tabular-nums'],
+  },
   unitLabel: {
     ...type.caption,
-    color: '#F3C6CC',
+    color: colors.onDark,
     fontWeight: '700',
     textTransform: 'uppercase',
     letterSpacing: 0.8,
   },
-  detailLine: { ...type.body, color: colors.ink, marginTop: 4 },
+  detailLine: { ...type.body, color: colors.ink, marginTop: spacing.xxs },
   responseStatus: { ...type.small, fontWeight: '800', color: colors.ink },
   hiddenPhone: {
     ...type.small,
     color: colors.muted,
-    marginTop: 4,
+    marginTop: spacing.xxs,
     fontStyle: 'italic',
   },
-  phone: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: colors.success,
-    marginTop: 6,
-    minHeight: 32,
-  },
-  actionRow: { flexDirection: 'row', gap: 10, marginTop: 10 },
+  actionRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm },
   fulfilledNote: {
     ...type.body,
-    color: colors.success,
+    color: colors.successText,
     fontWeight: '700',
     marginTop: spacing.lg,
     textAlign: 'center',
   },
+  // Amber-tinted action card: needs an answer (BB-036).
   incomingCard: {
-    backgroundColor: colors.surface,
+    backgroundColor: colors.amberSoft,
     borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.lg,
+    borderColor: colors.amber,
+    borderRadius: radius.md,
     padding: spacing.md,
     marginBottom: spacing.sm,
   },
   incomingTitle: {
-    fontSize: 16.5,
+    fontSize: fontSize.rowTitle,
     fontWeight: '800',
     color: colors.ink,
-    marginBottom: 4,
+    marginBottom: spacing.xxs,
   },
-});
+  });
+}

@@ -22,6 +22,21 @@ react {
     //   skip the bundling of the JS bundle and the assets. Default is "debug", "debugOptimized".
     //   If you add flavors like lite, prod, etc. you'll have to list your debuggableVariants.
     // debuggableVariants = ["liteDebug", "liteDebugOptimized", "prodDebug", "prodDebugOptimized"]
+    //
+    //   STANDALONE DEBUG OPT-IN (Appetize/demo, 2027-01-02): by default
+    //   the debug variant is debuggable, so a plain assembleDebug APK
+    //   contains NO embedded JS bundle and shows "Unable to load
+    //   script" anywhere Metro is absent (e.g. Appetize.io). Passing
+    //     -PbloodbridgeStandaloneDebug=true
+    //   empties debuggableVariants for that invocation only, so the
+    //   debug APK embeds the JS bundle and runs standalone. The APK
+    //   is still DEBUG-SIGNED with the public debug keystore: demo /
+    //   Appetize / local testing ONLY, never Play Store and never
+    //   distributed as a release (see the RD-018 signing gate below).
+    //   Without the property, nothing changes: Metro dev flow intact.
+    if ((project.findProperty('bloodbridgeStandaloneDebug') ?: 'false').toString().equalsIgnoreCase('true')) {
+        debuggableVariants = []
+    }
 
     /* Bundling */
     //   A list containing the node command and its flags. Default is just 'node'.
@@ -55,9 +70,12 @@ react {
 }
 
 /**
- * Set this to true to Run Proguard on Release builds to minify the Java bytecode.
+ * BB-016: ProGuard/R8 minification is ON for release builds.
+ * Release builds must be smoke-tested on a device/emulator before any
+ * distribution, since minification can only be verified with the
+ * Android SDK (not available in the JS build environment).
  */
-def enableProguardInReleaseBuilds = false
+def enableProguardInReleaseBuilds = true
 
 /**
  * The preferred build flavor of JavaScriptCore (JSC)
@@ -72,6 +90,84 @@ def enableProguardInReleaseBuilds = false
  */
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
+/**
+ * RELEASE SIGNING GATE — ENFORCED (RD-018, 2027-01-01).
+ * Supersedes the comment-only RC-014 gate: a release packaging task
+ * (assemble/bundle/install/package *Release*) now FAILS unless one
+ * of these holds:
+ *   (a) Real release signing is configured via Gradle properties
+ *       (e.g. in ~/.gradle/gradle.properties, never in this repo)
+ *       or environment variables:
+ *         bloodbridgeReleaseStoreFile   / BLOODBRIDGE_RELEASE_STORE_FILE
+ *         bloodbridgeReleaseStorePassword / BLOODBRIDGE_RELEASE_STORE_PASSWORD
+ *         bloodbridgeReleaseKeyAlias    / BLOODBRIDGE_RELEASE_KEY_ALIAS
+ *         bloodbridgeReleaseKeyPassword / BLOODBRIDGE_RELEASE_KEY_PASSWORD
+ *       The keystore itself must live OUTSIDE this repo and be
+ *       backed up; keystores/key.properties are gitignored.
+ *   (b) Explicit acknowledgement for a LOCAL SMOKE TEST ONLY:
+ *         -PbloodbridgeAllowDebugSignedRelease=true
+ *       (or BLOODBRIDGE_ALLOW_DEBUG_SIGNED_RELEASE=true). The
+ *       resulting APK/AAB is signed with the public debug keystore
+ *       and MUST NEVER BE DISTRIBUTED.
+ * Debug builds are unaffected: the gate only inspects the task
+ * graph for release packaging tasks, so assembleDebug, unit tests,
+ * lint and IDE sync run exactly as before.
+ */
+def releaseStoreFile = project.findProperty('bloodbridgeReleaseStoreFile') ?: System.getenv('BLOODBRIDGE_RELEASE_STORE_FILE')
+def releaseStorePassword = project.findProperty('bloodbridgeReleaseStorePassword') ?: System.getenv('BLOODBRIDGE_RELEASE_STORE_PASSWORD')
+def releaseKeyAlias = project.findProperty('bloodbridgeReleaseKeyAlias') ?: System.getenv('BLOODBRIDGE_RELEASE_KEY_ALIAS')
+def releaseKeyPassword = project.findProperty('bloodbridgeReleaseKeyPassword') ?: System.getenv('BLOODBRIDGE_RELEASE_KEY_PASSWORD')
+def releaseSigningValues = [
+    bloodbridgeReleaseStoreFile: releaseStoreFile,
+    bloodbridgeReleaseStorePassword: releaseStorePassword,
+    bloodbridgeReleaseKeyAlias: releaseKeyAlias,
+    bloodbridgeReleaseKeyPassword: releaseKeyPassword,
+]
+def missingReleaseSigning = releaseSigningValues.findAll { !it.value }.keySet()
+def hasRealReleaseSigning = missingReleaseSigning.isEmpty()
+def hasPartialReleaseSigning = !hasRealReleaseSigning && missingReleaseSigning.size() < releaseSigningValues.size()
+def allowDebugSignedRelease = (project.findProperty('bloodbridgeAllowDebugSignedRelease') ?: System.getenv('BLOODBRIDGE_ALLOW_DEBUG_SIGNED_RELEASE') ?: 'false').toString().equalsIgnoreCase('true')
+
+gradle.taskGraph.whenReady { graph ->
+    def releasePackaging = graph.allTasks.any { task ->
+        task.name ==~ /(?i)(assemble|bundle|install|package).*release.*/
+    }
+    if (!releasePackaging) {
+        return
+    }
+    if (hasPartialReleaseSigning) {
+        throw new GradleException(
+            "Release signing is partially configured; missing: ${missingReleaseSigning.join(', ')}. " +
+            'Set all four bloodbridgeRelease* properties (or BLOODBRIDGE_RELEASE_* env vars) ' +
+            'outside this repo, or unset them all. Refusing to build a release artifact.')
+    }
+    if (hasRealReleaseSigning) {
+        if (!project.file(releaseStoreFile).exists()) {
+            throw new GradleException(
+                'bloodbridgeReleaseStoreFile does not exist at the configured path. ' +
+                'Point it at the real release keystore outside this repo. ' +
+                'Refusing to build a release artifact.')
+        }
+        return
+    }
+    if (allowDebugSignedRelease) {
+        project.logger.warn(
+            'WARNING (RD-018): building a DEBUG-SIGNED release artifact under ' +
+            'bloodbridgeAllowDebugSignedRelease=true. Local smoke test only — ' +
+            'this APK/AAB MUST NEVER BE DISTRIBUTED.')
+        return
+    }
+    throw new GradleException(
+        'Release build blocked (RD-018): no real release signing config is set, ' +
+        'so this artifact would be signed with the public debug keystore and ' +
+        'must never be distributed. Either configure bloodbridgeReleaseStoreFile / ' +
+        'bloodbridgeReleaseStorePassword / bloodbridgeReleaseKeyAlias / ' +
+        'bloodbridgeReleaseKeyPassword via ~/.gradle/gradle.properties or ' +
+        'BLOODBRIDGE_RELEASE_* environment variables (keystore outside this repo), ' +
+        'or, for a local smoke test only, re-run with ' +
+        '-PbloodbridgeAllowDebugSignedRelease=true.')
+}
+
 android {
     ndkVersion rootProject.ext.ndkVersion
     buildToolsVersion rootProject.ext.buildToolsVersion
@@ -85,6 +181,16 @@ android {
         versionCode 1
         versionName "1.0"
     }
+    // RELEASE SIGNING GATE — ENFORCED (RD-018; was comment-only
+    // RC-014): no release keystore or password lives in this repo.
+    // The release signingConfig below exists only when all four
+    // bloodbridgeRelease* values are injected from outside the repo
+    // (see the gate block above `android {}`). Without them, release
+    // packaging fails in the task-graph gate unless the explicit
+    // debug-signed acknowledgement flag is passed for a local smoke
+    // test. Remaining distribution steps: owner generates/backs up
+    // the real keystore outside this repo, injects it as above, and
+    // smoke-tests the minified release build on a device/emulator.
     signingConfigs {
         debug {
             storeFile file('debug.keystore')
@@ -92,15 +198,27 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        if (hasRealReleaseSigning) {
+            release {
+                storeFile file(releaseStoreFile)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
+            // Real release signing when injected from outside the
+            // repo; otherwise the debug keystore — but the RD-018
+            // task-graph gate above refuses to package that unless
+            // -PbloodbridgeAllowDebugSignedRelease=true explicitly
+            // acknowledges a local-only, never-distribute artifact.
             // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            signingConfig(hasRealReleaseSigning ? signingConfigs.release : signingConfigs.debug)
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
